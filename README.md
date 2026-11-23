@@ -91,6 +91,10 @@ connected to Git), with `wrangler login` done once: `tools/deploy_pages.sh <proj
   cartoons built like Mol*'s), `Deck.ballStick` and `Deck.cages` (atoms, and wireframe cages for targets).
 - `talks/example/slides/design_check.js` — two slides checking a generated enzyme design against its request:
   target cages, a switch, zooms into the requested residues and out again, then into a clash elsewhere.
+- `web/addons/trajectory.js` — `Deck.trajectory`: a generation trajectory played live, one or more designs side by
+  side on one clock (play, pause, scrub, cartoon or Cα, drag and zoom), with per-frame contact counts.
+  `tools/prep_rfd3_trajectory.py` turns RFdiffusion3 runs written with `dump_trajectories=True` into its data
+  (`tools/demo_rfd3_run.py` writes a synthetic run to try it on).
 - `talks/example/slides/alphabet.js` — the 20 amino acids, flown out of a grid and joined into a chain
   (HTML, SVG and CSS transitions alone), then the chain lifted off the page into its real 3D shape and
   stripped to its backbone (the 3D add-on).
