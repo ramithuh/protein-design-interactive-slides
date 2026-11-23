@@ -4,7 +4,8 @@ each a panel, played on one clock.
     python tools/prep_rfd3_trajectory.py talks/<talk>/data/my_traj.json \\
         --panel RUN_DIR b2_0_model_7 "Baseline input" \\
         --panel OTHER_RUN_DIR b0_0_model_3 "Eight hotspots" \\
-        --binder A --targets B C --target-labels CDK2 "Cyclin A2" --hotspots B:14 B:33 B:89
+        --binder A --targets B C --target-labels CDK2 "Cyclin A2" --hotspots B:14 B:33 B:89 \
+        --panel-hotspots 2 B:14 B:17 B:33 C:283          # a panel whose input had other hotspots
 
 RUN_DIR is a run's output folder, written with dump_trajectories=True: per design, the final structure
 `<prefix><design>.cif.gz` and two files of one model per step, `<prefix><design with _noisy_model_>.cif.gz` (the
@@ -107,7 +108,9 @@ def main():
     ap.add_argument("--binder", default="A")
     ap.add_argument("--targets", nargs="+", default=["B", "C"])
     ap.add_argument("--target-labels", nargs="+")
-    ap.add_argument("--hotspots", nargs="*", default=[], metavar="CHAIN:RESNUM")
+    ap.add_argument("--hotspots", nargs="*", default=[], metavar="CHAIN:RESNUM", help="marked on every panel")
+    ap.add_argument("--panel-hotspots", nargs="+", action="append", default=[], metavar="N CHAIN:RESNUM",
+                    help="panel N's own hotspots (1-based), in place of --hotspots for that panel")
     args = ap.parse_args()
     labels = args.target_labels or args.targets
     assert len(labels) == len(args.targets), "one label per target chain"
@@ -184,11 +187,19 @@ def main():
 
     frames = {len(p["ss"]) for p in panels}
     assert len(frames) == 1, f"panels have different frame counts: {frames}"
-    hotspots = []
-    for h in args.hotspots:
-        c, num = h.split(":")
-        ti = args.targets.index(c)
-        hotspots.append([ti, target_data[ti]["nums"].index(int(num))])
+    def resolve(spec):
+        out = []
+        for h in spec:
+            c, num = h.split(":")
+            ti = args.targets.index(c)
+            assert int(num) in target_data[ti]["nums"], f"hotspot {h}: no residue {num} in chain {c} of the run's files"
+            out.append([ti, target_data[ti]["nums"].index(int(num))])
+        return out
+    hotspots = resolve(args.hotspots)
+    for spec in args.panel_hotspots:
+        k = int(spec[0]) - 1
+        assert 0 <= k < len(panels), f"--panel-hotspots {spec[0]}: there are {len(panels)} panels"
+        panels[k]["hotspots"] = resolve(spec[1:])
     out = {"format": "rfd3-trajectory/1", "path": args.path, "frames": frames.pop(), "quant": QUANT,
            "contact_A": CONTACT_A, "contact_atoms": list(CONTACT_ATOMS), "panels": panels, "targets": target_data,
            "hotspots": hotspots, "sse": "Biotite P-SEA from Cα per frame (early frames are noise, not a protein)"}

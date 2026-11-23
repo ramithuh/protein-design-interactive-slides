@@ -108,8 +108,9 @@
         model.add(toon.mesh);
         owned.push(toon);
       });
-      if (data.hotspots.length) {
-        const pts = data.hotspots.map(([ti, i]) => data.targets[ti].ca[i]);
+      const marked = p.hotspots || data.hotspots;   // a panel's own hotspots, or the run's
+      if (marked.length) {
+        const pts = marked.map(([ti, i]) => data.targets[ti].ca[i]);
         const hs = window.Deck.ballStick(pts, pts.map(() => new T.Color(hotspotColour)), [], { atom: 1.8, bond: 0.1 });
         model.add(hs.group);
         owned.push(hs);
