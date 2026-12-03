@@ -14,13 +14,16 @@ always shows the files as they are on disk), plus the two endpoints the editor t
                           since), nothing is written: the answer is 409 with the edits on disk and their rev.
 
 Listens on 127.0.0.1 only and turns away requests from other sites, so only a page it served can write, and
-only those two files of a talk. The text keys of an edit (font, color, align) must be tokens of the design
-language, as web/edits.js reads them. Standard library only.
+only those two files of a talk. The keys of an edit that web/edits.js styles with must hold what it takes: font,
+color and align tokens of the design language, hidden true/false, z a whole number -99..99, opacity 0.1..1,
+bg a theme colour and a percent ('accent/12', 5..100), text {value, origHash}. Standard library only.
 """
 
 import argparse
 import json
+import math
 import os
+import re
 import tempfile
 import threading
 from functools import partial
@@ -42,6 +45,38 @@ TOKENS = {
     "color": ("fg", "muted", "detail", "accent", "done", "plot-1", "plot-2", "plot-3", "plot-4", "plot-5"),
     "align": ("left", "center", "right"),
 }
+# bg: a theme colour, then how much of it (5..100 percent); text: the words, and the hash of the slide's words
+# they replace (web/edits.js hash(): FNV-1a, 8 hex digits). Used with fullmatch: "$" would let a "\n" through.
+TINT = re.compile(rf"({'|'.join(map(re.escape, TOKENS['color']))})/([1-9][0-9]?|100)")
+HASH = re.compile(r"[0-9a-f]{8}")
+MAX_TEXT = 4000  # characters in one text edit
+
+
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def bad_key(key, value):
+    """Why a key's value is not one web/edits.js takes, or None (keys it doesn't style are anyone's)."""
+    if key in TOKENS and value not in TOKENS[key]:
+        return f"{key}: {value!r} is not one of {', '.join(TOKENS[key])}"
+    if key == "hidden" and not isinstance(value, bool):
+        return f"hidden: {value!r} is not true or false"
+    if key == "z" and not (isinstance(value, int) and not isinstance(value, bool) and -99 <= value <= 99):
+        return f"z: {value!r} is not a whole number from -99 to 99"
+    if key == "opacity" and not (number(value) and 0.1 <= value <= 1):
+        return f"opacity: {value!r} is not a number from 0.1 to 1"
+    if key == "bg":
+        found = isinstance(value, str) and TINT.fullmatch(value)
+        if not found or int(found.group(2)) < 5:
+            return f"bg: {value!r} is not a theme colour and a percent from 5 to 100, like 'accent/12'"
+    if key == "text":
+        if not (isinstance(value, dict) and isinstance(value.get("value"), str)
+                and isinstance(value.get("origHash"), str) and HASH.fullmatch(value["origHash"])):
+            return "text: expected {value: '...', origHash: 8 hex digits}"
+        if len(value["value"]) > MAX_TEXT:
+            return f"text: longer than {MAX_TEXT} characters"
+    return None
 
 
 def dump(edits):
@@ -77,15 +112,13 @@ def write(path, text):
         raise
 
 
-def bad_token(rec):
-    """The first text key of a record, or of its @step / @theme blocks at any depth, that is not a token."""
+def bad_value(rec):
+    """The first key of a record, or of its @step / @theme blocks at any depth, whose value web/edits.js
+    would not take."""
     for key, value in rec.items():
-        if key in TOKENS and value not in TOKENS[key]:
-            return f"{key}: {value!r} is not one of {', '.join(TOKENS[key])}"
-        if key.startswith("@") and isinstance(value, dict):
-            found = bad_token(value)
-            if found:
-                return found
+        found = bad_value(value) if key.startswith("@") and isinstance(value, dict) else bad_key(key, value)
+        if found:
+            return found
     return None
 
 
@@ -109,9 +142,9 @@ def problem(body):
                 return f"slide {name!r}, {sel!r}: expected an object"
             if any(c in sel for c in "{};<") or "/*" in sel or "*/" in sel:
                 return f"slide {name!r}: {sel!r} is not a selector"
-            token = bad_token(rec)
-            if token:
-                return f"slide {name!r}, {sel!r}: {token}"
+            value = bad_value(rec)
+            if value:
+                return f"slide {name!r}, {sel!r}: {value}"
     return None
 
 

@@ -22,6 +22,16 @@
 //   align   its text's alignment: 'left' 'center' 'right' (text-anchor too, in an SVG)
 //           These three take tokens of the design language only, never a raw size or colour; in an SVG they
 //           also reach the <text> inside a group (a <text> sets its own size and fill, which would win).
+//   hidden  true: not shown, its space kept (visibility, never display, so the layout and the step reveals
+//           stay as they are); false, in an @ block: shown there after all
+//   z       stacking order, a whole number -99..99 (z-index); an element nothing else positions becomes
+//           position: relative for it, one the slide positions keeps its own (HTML only)
+//   opacity 0.1..1, as filter: opacity() (an opacity rule would outrank .reveal-in's, and show a step early)
+//   bg      a tint of a theme colour behind it, 'token/percent' (5..100): 'accent/12' (HTML only)
+//   text    { value, origHash }: its own words replaced (HTML text only; the slide's markup around them stays).
+//           origHash is the hash (hash() below) of the words the slide had when they were edited: if the slide's
+//           code now has other words there, the edit is not applied but reported (conflicts(), audit()).
+//           Never per step or theme.
 //   @k      overrides at step k only (exactly k, like data-show); @dark, @light: in one theme only.
 //           A block overrides only the keys it gives; where a step's and a theme's both give one, the
 //           step's wins. Blocks nest for one step in one theme: '@2': { '@dark': {...} }.
@@ -29,11 +39,14 @@
 // A key not in PROPS below, or a value it does not take, is kept as it is and not styled, so data from a newer
 // editor survives this file.
 //
-// Deck.edits: get(slide?, sel?) · set(slide, sel, patch) (a null value removes a key) · reset(slide, sel?)
-// · audit() (does every selector still find one element, the same one?) · toJSON() · toJS() (the text of
-// data/edits.js) · apply(data?) (restyle; given data, replace the edits with it first) · loadLocal(key?) ·
-// saveLocal(key?) (a draft in this browser) · tokens (what font, color and align take). Load this after
-// deck.js; data/edits.js may come anywhere.
+// Deck.edits: get(slide?, sel?) · set(slide, sel, patch, at?) (a null value removes a key; at '@2', '@dark':
+// into that block) · reset(slide, sel?) · resolve(rec, step, theme) (a record as it applies there) · audit()
+// (does every selector still find one element, the same one, with the words its text edit was made on?) ·
+// conflicts() (the text edits that were not) · source(el) (the words the slide wrote in el, or null if it has
+// none to edit) · hash(text) · toJSON() · toJS() (the text of data/edits.js) · apply(data?) (restyle and
+// retext; given data, replace the edits with it first) · loadLocal(key?) · saveLocal(key?) (a draft in this
+// browser) · tokens (what font, color and align take). Load this after deck.js; data/edits.js may come
+// anywhere.
 (function () {
   'use strict';
 
@@ -57,10 +70,15 @@
   const ALIGNS = ['left', 'center', 'right'];
   const ANCHOR = { left: 'start', center: 'middle', right: 'end' };
   const oneOf = (list) => (v) => list.includes(v);
+  // bg: a theme colour and how much of it, 5..100 percent (tools/edit_server.py checks the same pattern)
+  const TINT = new RegExp(`^(${COLORS.join('|')})/([1-9][0-9]?|100)$`);
+  const tint = (v) => typeof v === 'string' && TINT.test(v) && +v.split('/')[1] >= 5;
+  const HASH = /^[0-9a-f]{8}$/;
+  const textEdit = (t) => isObj(t) && typeof t.value === 'string' && typeof t.origHash === 'string' && HASH.test(t.origHash);
 
   // How a record's keys become CSS. Each row reads its keys (each a finite number, or one of the row's
   // tokens, or the row is skipped) and gives declarations, set !important so they outrank the slide's own
-  // rules. `text`: in an SVG, the row is also set on the <text> inside the part. Later stages add rows here.
+  // rules. `text`: in an SVG, the row is also set on the <text> inside the part; `html`: not for SVG parts.
   const PROPS = [
     { keys: ['dx', 'dy'], css: (r) => ({ translate: r.space === 'svg'
       ? `${num(r.dx || 0)}px ${num(r.dy || 0)}px`        // in an SVG, CSS px are user units
@@ -74,13 +92,20 @@
     { keys: ['color'], ok: oneOf(COLORS), text: true, css: (r) => ({ [r.space === 'svg' ? 'fill' : 'color']: `var(--${r.color})` }) },
     { keys: ['align'], ok: oneOf(ALIGNS), text: true, css: (r) => ({ 'text-align': r.align,
       ...(r.space === 'svg' && { 'text-anchor': ANCHOR[r.align] }) }) },
+    { keys: ['hidden'], ok: (v) => typeof v === 'boolean', css: (r) => ({ visibility: r.hidden ? 'hidden' : 'visible' }) },
+    // (and position: relative where nothing else positions it: see rules())
+    { keys: ['z'], ok: (v) => Number.isInteger(v) && Math.abs(v) <= 99, html: true, css: (r) => ({ 'z-index': String(r.z) }) },
+    // a filter multiplies with the element's own opacity, so a step not yet revealed (opacity 0) stays hidden
+    { keys: ['opacity'], ok: (v) => finite(v) && v >= 0.1 && v <= 1, css: (r) => ({ filter: `opacity(${num(r.opacity)})` }) },
+    { keys: ['bg'], ok: tint, html: true, css: (r) => ({
+      'background-color': `color-mix(in srgb, var(--${r.bg.split('/')[0]}) ${r.bg.split('/')[1]}%, transparent)` }) },
   ];
 
   // the declarations of a record, or (text) only those an SVG part passes to its <text>
   function declarations(r, text = false) {
     const css = {};
     for (const row of PROPS) {
-      if (text && !row.text) continue;
+      if ((text && !row.text) || (row.html && r.space === 'svg')) continue;
       const given = row.keys.filter((k) => r[k] !== undefined && r[k] !== null);
       if (given.length && given.every((k) => (row.ok || finite)(r[k]))) Object.assign(css, row.css(r));
     }
@@ -151,8 +176,17 @@
     for (const step of [null, ...steps]) {
       for (const theme of [null, ...themes]) {
         const r = resolve(rec, step, theme), at = { step, theme };
+        // hidden: false only undoes a hidden: true that a broader rule (the base's, the step's or the theme's
+        // alone) gives here; anywhere else it would show what the slide itself hides
+        if (r.hidden === false && ![resolve(rec, null, null), step && resolve(rec, step, null), theme && resolve(rec, null, theme)]
+          .some((b) => b && b.hidden === true)) delete r.hidden;
         const css = declarations(r);
         if (css) out.push(`${selector(slide, sel, at)} { ${css} }`);
+        // z-index needs a positioned element: position: relative with no specificity (:where) and not
+        // !important, so any rule of the slide's that positions it (absolute, say) still wins
+        if (r.space !== 'svg' && Number.isInteger(r.z) && Math.abs(r.z) <= 99) {
+          out.push(`:where(${selector(slide, sel, at)}) { position: relative; }`);
+        }
         const text = r.space === 'svg' && declarations(r, true);
         if (text) out.push(`${selector(slide, sel, at, ' text')} { ${text} }`);
         // an image, SVG or video given a width alone keeps its shape
@@ -198,7 +232,80 @@
     if (!sheet) sheet = Object.assign(document.createElement('style'), { id: 'deck-edits' });
     if (!sheet.isConnected) document.head.append(sheet);
     sheet.textContent = compile(state());
+    retext();
   }
+
+  // ---- text edits ----------------------------------------------------------------------------------------
+  // Words can't be styled in, so these change the DOM: on every built slide, an element with a text edit shows
+  // its value in place of the words the slide wrote there, which are kept (ORIG) the first time it is seen, so
+  // taking the edit off (reset, undo) puts them back without a reload. Only an element's own words change:
+  // all of its text when it has no elements inside, else its one text node with words (a point's title beside
+  // its number); markup around them stays as the slide made it.
+
+  // The hash a text edit keeps of the words it replaced: FNV-1a (32 bits) of their UTF-8, whitespace runs
+  // as one space and trimmed (so reindenting the slide's code is no change), as 8 hex digits.
+  const words = (s) => String(s).replace(/\s+/g, ' ').trim();
+  function hash(text) {
+    let h = 0x811c9dc5;
+    for (const b of new TextEncoder().encode(words(text))) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+    return h.toString(16).padStart(8, '0');
+  }
+
+  const ORIG = new WeakMap();   // element -> { node: its text node with words (null: its whole text), text, full }
+  const shown = new Set();      // elements showing an edited text now
+  let clashes = new Map();      // `${slide} ${sel}` -> a text edit whose words the slide no longer has
+
+  // What the slide wrote in el, as first seen (null: no words of its own to edit, or not HTML).
+  function original(el) {
+    if (ORIG.has(el)) return ORIG.get(el);
+    if (!(el instanceof HTMLElement)) return null;
+    let o = null;
+    if (!el.children.length) o = { node: null, text: el.textContent, full: el.textContent };
+    else {
+      const own = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
+      if (own.length === 1) o = { node: own[0], text: own[0].data, full: el.textContent };
+    }
+    if (o) ORIG.set(el, o);
+    return o;
+  }
+  const textNow = (el, o) => (o.node ? o.node.data : el.textContent);
+  function put(el, o, text) {
+    if (textNow(el, o) === text) return;
+    if (o.node) o.node.data = text; else el.textContent = text;
+  }
+
+  // Every built slide's text edits, as the edits now say: applied where the slide still has the words they
+  // were made on, reported where it has not, and the slide's own words back where an edit has gone. An
+  // element being typed into (the editor's inline text) is left alone.
+  function retext() {
+    const want = new Map(), found = new Map();
+    for (const [slide, entry] of Object.entries(state().slides)) {
+      const section = sectionOf(slide), frame = section && section.querySelector(':scope > .deck-frame');
+      if (!frame || !frame.childElementCount) continue;   // not built: nothing shows it, nothing to check
+      for (const [sel, rec] of Object.entries(entry.els)) {
+        if (!isObj(rec) || !textEdit(rec.text) || !valid(sel)) continue;
+        const els = query(frame, sel);
+        if (els.length !== 1) continue;   // audit() says why
+        const el = els[0], o = original(el);
+        if (o && hash(o.text) === rec.text.origHash) want.set(el, rec.text.value);
+        else found.set(`${slide} ${sel}`, { slide, sel, value: rec.text.value, origHash: rec.text.origHash,
+                                             source: o ? o.text : null, hash: o ? hash(o.text) : null });
+      }
+    }
+    for (const el of shown) {
+      if (want.has(el)) continue;
+      shown.delete(el);
+      if (el.isConnected && !el.isContentEditable) put(el, ORIG.get(el), ORIG.get(el).text);
+    }
+    for (const [el, value] of want) {
+      if (el.isContentEditable) continue;
+      put(el, ORIG.get(el), value);
+      shown.add(el);
+    }
+    clashes = found;
+  }
+  // a slide built (or built again): its elements are new, seen for the first time
+  if (window.Deck && Deck.on) Deck.on('mount', () => retext());
 
   // A slide entry with nothing left in it goes, so the file holds only slides that have edits.
   function prune(slide) {
@@ -208,10 +315,11 @@
   }
 
   // What an element is, to tell later whether a selector still finds the same thing: its tag, its own
-  // classes and the start of its text.
+  // classes and the start of its text (the slide's, not a text edit's).
   function fingerprint(el) {
+    const o = ORIG.get(el);
     return { tag: el.localName, cls: [...el.classList].filter((c) => !RUNTIME.has(c)).join(' '),
-             text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40) };
+             text: words(o ? o.full : el.textContent || '').slice(0, 40) };
   }
   const sameFp = (a, b) => a.tag === b.tag && a.text === b.text
     && String(a.cls).split(' ').sort().join(' ') === String(b.cls).split(' ').sort().join(' ');
@@ -233,15 +341,22 @@
       if (sel === undefined) return clone(entry) || null;
       return (entry && clone(entry.els[sel])) || null;
     },
-    // Merge `patch` into an element's record and restyle at once (the editor measures straight after).
-    // A record left with only bookkeeping means the element is back as the slide draws it, and goes.
-    set(slide, sel, patch) {
+    // Merge `patch` into an element's record, or into one of its blocks (at: '@2', '@dark'), and restyle at
+    // once (the editor measures straight after). Bookkeeping (space, _...) always goes in the record itself.
+    // A block left empty goes; a record left with only bookkeeping means the element is back as the slide
+    // draws it, and goes too.
+    set(slide, sel, patch, at = null) {
       const s = state();
+      if (at !== null && !/^@(\d+|dark|light)$/.test(at)) throw new Error(`Deck.edits.set: no block '${at}'`);
       const entry = s.slides[slide] || (s.slides[slide] = { els: {}, params: {} });
       const rec = { ...entry.els[sel] };
+      const block = at && { ...(isObj(rec[at]) ? rec[at] : {}) };
       for (const [k, v] of Object.entries(patch || {})) {
-        if (v === null || v === undefined) delete rec[k]; else rec[k] = clone(v);
+        const into = block && k !== 'space' && k[0] !== '_' ? block : rec;
+        if (v === null || v === undefined) delete into[k]; else into[k] = clone(v);
       }
+      if (block && Object.keys(block).length) rec[at] = block;
+      else if (block) delete rec[at];
       if (Object.keys(rec).some((k) => k !== 'space' && k[0] !== '_')) entry.els[sel] = rec;
       else delete entry.els[sel];
       prune(slide);
@@ -254,9 +369,11 @@
       else if (s.slides[slide]) { delete s.slides[slide].els[sel]; prune(slide); }
       apply();
     },
-    // One row per edit: 'ok', 'missing' (finds nothing), 'ambiguous' (finds several), 'changed' (finds
+    // One row per edit: 'ok', 'missing' (finds nothing), 'ambiguous' (finds several), 'conflict' (its text
+    // edit was made on words the slide no longer has there: not applied, see conflicts()), 'changed' (finds
     // something other than what was edited), 'unmounted' (its slide isn't built now, so it can't tell),
-    // 'no-slide' (no slide by that name in this deck) or 'invalid' (not a selector).
+    // 'no-slide' (no slide by that name in this deck) or 'invalid' (not a selector). `text`: for a text edit,
+    // 'ok' (shown) or 'conflict'.
     audit() {
       const out = [];
       for (const [slide, entry] of Object.entries(state().slides)) {
@@ -271,13 +388,22 @@
             row.count = found.length;
             if (!found.length) row.status = 'missing';
             else if (found.length > 1) row.status = 'ambiguous';
+            else if (clashes.has(`${slide} ${sel}`)) row.status = 'conflict';
             else if (isObj(rec) && isObj(rec._fp) && !sameFp(fingerprint(found[0]), rec._fp)) row.status = 'changed';
+            if (found.length === 1 && isObj(rec) && textEdit(rec.text)) row.text = row.status === 'conflict' ? 'conflict' : 'ok';
           }
           out.push(row);
         }
       }
       return out;
     },
+    // The text edits on built slides whose words the slide no longer has: { slide, sel, value (the edit's),
+    // origHash (the words it was made on), source (the slide's words now, null if it has none to edit), hash }.
+    // The editor offers to keep the edit (set its origHash to `hash`) or the slide's words (drop it).
+    conflicts: () => [...clashes.values()].map(clone),
+    resolve: (rec, step = null, theme = null) => resolve(isObj(rec) ? rec : {}, step, theme),
+    source(el) { const o = original(el); return o ? o.text : null; },
+    hash,
     toJSON: () => canonical(clone(state())),
     // byte for byte what tools/edit_server.py writes
     toJS: () => `${HEAD}(window.DATA = window.DATA || {})["edits"] = ${JSON.stringify(canonical(clone(state())), null, 2)};\n`,

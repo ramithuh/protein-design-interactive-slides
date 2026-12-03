@@ -11,7 +11,7 @@ work offline, straight from disk, in a light theme (the default) and a dark one.
 
 ## Try it
 
-Open `talks/example/index.html` in Chrome or Firefox (or run `python -m http.server 8000` here and browse to
+Open `talks/example/index.html` in Chrome or Firefox (or run `python tools/edit_server.py` here and browse to
 `http://localhost:8000/talks/example/`). Click or press → to step; ← or right click goes back.
 
 | Key | |
@@ -22,6 +22,22 @@ Open `talks/example/index.html` in Chrome or Firefox (or run `python -m http.ser
 | F | fullscreen |
 | T | dark / light theme (or `?theme=dark`) |
 | L | laser pointer |
+| E | live layout & text editor (or `?edit=1`) |
+
+## Live slide editor (`E`)
+
+Press **`E`** on any slide to tweak layout, styling and wording directly in the browser without touching code:
+
+- **Move & resize**: drag with magnetic snap guides (`Alt+Drag` disables snapping), 8 resize handles, arrow-key nudging, `Alt+Click` to cycle stacked elements, and one-click alignment to the slide grid (L/C/R, T/M/B).
+- **Design-token styling**: paragraph alignment, type-scale stepping (`--t-micro` … `--t-display`), theme-aware color swatches & background tints (automatically adapt between light and dark themes), safe opacity, layering (`z-index`), hide/show, and per-step / per-theme scoping (`All · Step k · Dark/Light`).
+- **Inline text editing**: double-click text to edit in place (stored with a hash of the original wording so later source edits flag a conflict instead of being silently overwritten).
+
+```bash
+python tools/edit_server.py                                  # local auto-save at http://localhost:8000/talks/example/
+python tools/edit_server.py --host <tailscale-ip> --port 8765 --allow-host <magicdns-name>
+```
+
+Edits auto-save to `talks/<talk>/data/edits.json` and `data/edits.js` (zero build step, works offline via `file://` and deploys cleanly to Cloudflare Pages). On a hosted static site like [slides.ramith.fyi](https://slides.ramith.fyi), pressing `E` runs in an **ephemeral sandbox** — changes aren't saved and reset on refresh (`Download edits.js` exports them if you want to keep them).
 
 ## Make your own talk
 
@@ -84,6 +100,9 @@ connected to Git), with `wrangler login` done once: `tools/deploy_pages.sh <proj
 - `web/deck.js`, `web/deck.css` — runtime and design language: 16:9 frames that scale to any screen, a
   type scale, a section footer with per-topic progress, step reveals, a numbered points column, captions,
   light/dark themes, a laser pointer, and a WebGL budget so many 3D slides don't exhaust the browser.
+- `web/edits.js`, `web/editor.js`, `tools/edit_server.py` — the WYSIWYG slide editor (`E`): drag/resize with snap
+  guides, grid & text alignment, design-token font sizes and theme-aware colours/tints, hide/z-order/opacity,
+  per-step/theme scoping, and double-click inline text editing, saved as a clean `data/edits.js` overlay.
 - `web/manim.js` — `Deck.manim`: write what each click plays; going back rebuilds the scene at that step.
 - `web/plots.js` — `Deck.groupedBars`: bar charts that grow a group or a series per click.
 - `web/addons/` — `Deck.turntable` (drag/zoom 3D stage, with eased camera moves for close-ups and pans),
