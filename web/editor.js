@@ -446,14 +446,25 @@
     changed();
   }
 
+  // Editing in All clears the same key from the current step/theme override so what you click always takes
+  // effect immediately on screen (still one undo step).
+  function clearNarrow(c, sel, key) {
+    const raw = E.get(c.name, sel) || {};
+    for (const k of [`@${c.step}`, `@${Deck.theme}`]) {
+      if (raw[k] && key in raw[k]) E.set(c.name, sel, { [key]: null }, k);
+    }
+  }
   // A format key (align, font, color, hidden, z, opacity, bg) set where the scope says, or taken off (null):
   // one undo step. When an edit in another scope still decides what shows here, say so.
   function put(key, value) {
     const c = here(), s = picked, raw = E.get(c.name, s.sel) || {}, block = at();
-    change(() => E.set(c.name, s.sel, { ...meta(s, raw), [key]: pruned(key, value, raw, block) }, block), key);
+    change(() => {
+      E.set(c.name, s.sel, { ...meta(s, raw), [key]: pruned(key, value, raw, block) }, block);
+      if (!block) clearNarrow(c, s.sel, key);
+    }, key);
     if (plain(key, view(E.get(c.name, s.sel) || {})[key]) !== plain(key, value)) {
-      tell(value === null && block ? 'All still sets this here: switch the scope to change it'
-        : 'an edit in another scope wins here: switch the scope to change it');
+      tell(value === null && block ? 'All still sets this here'
+        : `overridden in Step ${c.step}`);
     }
   }
 
@@ -491,6 +502,7 @@
     if (!fading) fading = E.get();
     const raw = E.get(c.name, s.sel) || {}, block = at();
     E.set(c.name, s.sel, { ...meta(s, raw), opacity: pruned('opacity', value, raw, block) }, block);
+    if (!block) clearNarrow(c, s.sel, 'opacity');
     if (done) { const before = fading; fading = null; remember(before, 'opacity'); changed(); }
     else syncPop(view(E.get(c.name, s.sel) || {}));
   }
@@ -848,6 +860,9 @@
     .sub .scope button { min-width: 0; height: 20px; padding: 0 7px; background: none; color: #9aa0a6; font-size: 11px; }
     .sub .scope button.on { background: rgba(255, 255, 255, .16); color: #fff; }
     .sub.scoped .scope button.on { background: #f2a33a; color: #1d1f24; font-weight: 600; }
+    .sub .scope button.has::after { content: ''; display: inline-block; width: 5px; height: 5px; margin-left: 4px;
+      border-radius: 50%; background: #f2a33a; vertical-align: 1px; }
+    .sub.scoped .scope button.on.has::after { background: #1d1f24; }
     .sub .zval, .sub .pct { font: 600 11px ui-monospace, Menlo, Consolas, monospace; }
     .sub .zval { min-width: 20px; padding: 0 3px; }
     .sub .pct { min-width: 3.6em; }
@@ -1060,14 +1075,16 @@
     ui.sub.hidden = !picked;
     if (!picked) { closePop(); return; }
     if (scope === 'step' && c.steps < 2) scope = 'all';
-    const rec = view(E.get(c.name, picked.sel) || {}), svg = picked.space === 'svg';
+    const raw = E.get(c.name, picked.sel) || {}, rec = view(raw), svg = picked.space === 'svg';
     ui.sub.classList.toggle('scoped', !!at());
     ui.box.classList.toggle('scoped', !!at());
     for (const b of ui.scopes) b.classList.toggle('on', b.dataset.scope === scope);
     ui.scopes[1].hidden = c.steps < 2;
     ui.scopes[1].textContent = `Step ${c.step}`;
+    ui.scopes[1].classList.toggle('has', !!(raw[`@${c.step}`] && Object.keys(raw[`@${c.step}`]).length));
     ui.scopes[2].textContent = Deck.theme === 'dark' ? 'Dark' : 'Light';
     ui.scopes[2].title = `Edits apply only in the ${Deck.theme} theme`;
+    ui.scopes[2].classList.toggle('has', !!(raw[`@${Deck.theme}`] && Object.keys(raw[`@${Deck.theme}`]).length));
     // the look: shown or not, stacking, opacity, tint
     const hidden = rec.hidden === true, z = Number.isInteger(rec.z) ? rec.z : null;
     const o = typeof rec.opacity === 'number' ? rec.opacity : 1, [tok, pct] = tintOf(rec.bg);
