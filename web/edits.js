@@ -5,9 +5,9 @@
 //
 //   window.DATA.edits = { version: 1, rev: 0, slides: {
 //     'figure-points': { params: {}, els: {
-//       '.deck-heading': { space: 'u', dx: 1.5, dy: -0.4 },                 // moved right and up, in u
+//       '.deck-heading': { space: 'u', dx: 1.5, dy: -0.4, font: 'lead' },   // moved right and up, in u; smaller
 //       '.fp-col': { space: 'u', dx: -2, w: 34, '@3': { dy: 4 } },           // narrower; lower at step 3 only
-//       '.fp-fig > svg > g:nth-of-type(2)': { space: 'svg', dx: 12, dy: -8, s: 1.2 },   // SVG user units
+//       '.fp-fig > svg > g:nth-of-type(2)': { space: 'svg', dx: 12, dy: -8, s: 1.2, color: 'accent' },   // SVG user units
 //     } } } }
 //
 // A selector is read inside the slide's frame (`:scope > ...` is a path from the frame itself). A record:
@@ -16,16 +16,24 @@
 //   dx dy   move it (CSS translate, so it composes with the slide's own transforms and reveals)
 //   w h     its width and height, in u (an image given only w keeps its shape)
 //   s       scale, about its top-left corner (svg)
+//   font    its text's size, a step of the type scale: 'micro' 'caption' 'small' 'body' 'lead' 'heading' 'display'
+//   color   its text's colour, a theme colour: 'fg' 'muted' 'detail' 'accent' 'done' 'plot-1'..'plot-5' (each
+//           theme gives its own); an SVG part's fill
+//   align   its text's alignment: 'left' 'center' 'right' (text-anchor too, in an SVG)
+//           These three take tokens of the design language only, never a raw size or colour; in an SVG they
+//           also reach the <text> inside a group (a <text> sets its own size and fill, which would win).
 //   @k      overrides at step k only (exactly k, like data-show); @dark, @light: in one theme only.
 //           A block overrides only the keys it gives; where a step's and a theme's both give one, the
 //           step's wins. Blocks nest for one step in one theme: '@2': { '@dark': {...} }.
 //   _...    the editor's bookkeeping (_fp: what the element was, _box: where the slide drew it); never styled
-// A key not in PROPS below is kept as it is and not styled, so data from a newer editor survives this file.
+// A key not in PROPS below, or a value it does not take, is kept as it is and not styled, so data from a newer
+// editor survives this file.
 //
 // Deck.edits: get(slide?, sel?) · set(slide, sel, patch) (a null value removes a key) · reset(slide, sel?)
 // · audit() (does every selector still find one element, the same one?) · toJSON() · toJS() (the text of
 // data/edits.js) · apply(data?) (restyle; given data, replace the edits with it first) · loadLocal(key?) ·
-// saveLocal(key?) (a draft in this browser). Load this after deck.js; data/edits.js may come anywhere.
+// saveLocal(key?) (a draft in this browser) · tokens (what font, color and align take). Load this after
+// deck.js; data/edits.js may come anywhere.
 (function () {
   'use strict';
 
@@ -42,8 +50,17 @@
   const canonical = (x) => (Array.isArray(x) ? x.map(canonical) : isObj(x)
     ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canonical(x[k])])) : x);
 
-  // How a record's keys become CSS. Each row reads its keys (all finite numbers, or it is skipped) and gives
-  // declarations, set !important so they outrank the slide's own rules. Later stages add rows here.
+  // The tokens the text keys take (tools/edit_server.py checks the same lists): the type scale smallest
+  // first (--t-*), the theme colours (--fg ...), the alignments.
+  const FONTS = ['micro', 'caption', 'small', 'body', 'lead', 'heading', 'display'];
+  const COLORS = ['fg', 'muted', 'detail', 'accent', 'done', 'plot-1', 'plot-2', 'plot-3', 'plot-4', 'plot-5'];
+  const ALIGNS = ['left', 'center', 'right'];
+  const ANCHOR = { left: 'start', center: 'middle', right: 'end' };
+  const oneOf = (list) => (v) => list.includes(v);
+
+  // How a record's keys become CSS. Each row reads its keys (each a finite number, or one of the row's
+  // tokens, or the row is skipped) and gives declarations, set !important so they outrank the slide's own
+  // rules. `text`: in an SVG, the row is also set on the <text> inside the part. Later stages add rows here.
   const PROPS = [
     { keys: ['dx', 'dy'], css: (r) => ({ translate: r.space === 'svg'
       ? `${num(r.dx || 0)}px ${num(r.dy || 0)}px`        // in an SVG, CSS px are user units
@@ -53,13 +70,19 @@
     // a size has to win over whatever else sizes the element: limits, a flex item's basis, padding
     { keys: ['w'], css: (r) => ({ width: u(r.w), 'min-width': '0', 'max-width': 'none', flex: 'none', 'box-sizing': 'border-box' }) },
     { keys: ['h'], css: (r) => ({ height: u(r.h), 'min-height': '0', 'max-height': 'none', flex: 'none', 'box-sizing': 'border-box' }) },
+    { keys: ['font'], ok: oneOf(FONTS), text: true, css: (r) => ({ 'font-size': `var(--t-${r.font})` }) },
+    { keys: ['color'], ok: oneOf(COLORS), text: true, css: (r) => ({ [r.space === 'svg' ? 'fill' : 'color']: `var(--${r.color})` }) },
+    { keys: ['align'], ok: oneOf(ALIGNS), text: true, css: (r) => ({ 'text-align': r.align,
+      ...(r.space === 'svg' && { 'text-anchor': ANCHOR[r.align] }) }) },
   ];
 
-  function declarations(r) {
+  // the declarations of a record, or (text) only those an SVG part passes to its <text>
+  function declarations(r, text = false) {
     const css = {};
     for (const row of PROPS) {
+      if (text && !row.text) continue;
       const given = row.keys.filter((k) => r[k] !== undefined && r[k] !== null);
-      if (given.length && given.every((k) => finite(r[k]))) Object.assign(css, row.css(r));
+      if (given.length && given.every((k) => (row.ok || finite)(r[k]))) Object.assign(css, row.css(r));
     }
     return Object.entries(css).map(([k, v]) => `${k}: ${v} !important;`).join(' ');
   }
@@ -130,6 +153,8 @@
         const r = resolve(rec, step, theme), at = { step, theme };
         const css = declarations(r);
         if (css) out.push(`${selector(slide, sel, at)} { ${css} }`);
+        const text = r.space === 'svg' && declarations(r, true);
+        if (text) out.push(`${selector(slide, sel, at, ' text')} { ${text} }`);
         // an image, SVG or video given a width alone keeps its shape
         if (r.space !== 'svg' && finite(r.w) && (r.h === undefined || r.h === null)) {
           out.push(`${selector(slide, sel, at, ':is(img, svg, video)')} { height: auto !important; }`);
@@ -267,9 +292,10 @@
     saveLocal(key = localKey) {
       try { localStorage.setItem(key, JSON.stringify(state())); return true; } catch (err) { return false; }
     },
-    // for the editor: the same selectors, element identity and checks the stylesheet uses
+    // for the editor: the same selectors, element identity, checks and tokens the stylesheet uses
     selector: (slide, sel) => selector(slide, sel),
     query, valid, fingerprint,
+    tokens: { font: [...FONTS], color: [...COLORS], align: [...ALIGNS] },
   };
 
   // Styled once every script on the page has run, so data/edits.js has filled window.DATA.edits by then.

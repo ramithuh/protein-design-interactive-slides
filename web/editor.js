@@ -14,6 +14,11 @@
 //   toolbar      the step (◀ ▶); the selection and its ancestors (click one to select it); x, y, w, h in u
 //                from the frame's top-left (type a value and press Enter); undo, redo; reset the selection or
 //                the slide; whether it is saved; Done (E)
+//   format bar   under the toolbar while something is selected: line its box up with the layout grid (left
+//                edge at 4.2%, centre, right edge at 95.8% across; top at 15%, middle, bottom at 85% down); and
+//                for text, in the design language's tokens only: its alignment (click the one on to take it
+//                off), its size (A− A+ step along the type scale; click the size for the slide's own) and a
+//                theme colour (the swatches are the theme's own; the crossed one is the slide's colour)
 //
 // Saving: with the deck served by tools/edit_server.py, edits go to talks/<talk>/data/edits.json and .js as you
 // work (400 ms after the last change). Anywhere else (file://, python -m http.server) they are kept in this
@@ -38,6 +43,11 @@
   const SAVE = 400;      // ms after the last change before saving
   const MIN = 6;         // px: the smallest a resize makes anything
   const GRID = { x: [4.2, 50, 95.8], y: [5, 50, 87] };   // % of the frame: the margins, heading, caption line, centre
+  // the format bar's box alignment: the axis, where on it (% of the frame: the margins, the content area
+  // between heading and caption) and which point of the box goes there (0 its left/top edge, 1 its right/bottom)
+  const BOX = { left: ['x', 4.2, 0, 'left edge'], center: ['x', 50, 0.5, 'centre'], right: ['x', 95.8, 1, 'right edge'],
+                top: ['y', 15, 0, 'top'], middle: ['y', 50, 0.5, 'middle'], bottom: ['y', 85, 1, 'bottom'] };
+  const { font: FONTS, color: COLORS, align: ALIGNS } = E.tokens;
   const NUDGE = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   // words inside text: a press on one selects the text around it
   const INLINE = new Set(['a', 'abbr', 'b', 'br', 'cite', 'code', 'em', 'i', 'kbd', 'mark', 'q', 's', 'small',
@@ -190,8 +200,8 @@
     store(PICKED, picked ? JSON.stringify({ slide: picked.slide, sel: picked.sel }) : null);
     // the selection follows the pointer and is measured at once, so it must not ease into place
     ui.live.textContent = picked ? `${E.selector(picked.slide, picked.sel)} { transition: none !important; }` : '';
+    refresh();   // first: the format bar shows with a selection, and the toolbar docks clear of both
     dock();
-    refresh();
   }
 
   // ---- edits ---------------------------------------------------------------------------------------------
@@ -352,6 +362,49 @@
     changed();
   }
 
+  // ---- the format bar ------------------------------------------------------------------------------------
+
+  // How far (screen px) the box r must move for BOX[where] to hold: 0 when it is lined up already.
+  function offBy(where, r, f) {
+    const [axis, at, of] = BOX[where];
+    return axis === 'x' ? f.left + f.width * at / 100 - (r.left + r.width * of)
+      : f.top + f.height * at / 100 - (r.top + r.height * of);
+  }
+  // Line the selection's box up with the grid, measured as it is now, by its dx or dy: one undo step.
+  function boxAlign(where) {
+    const d = {};
+    if (!begin(d)) return;
+    const axis = BOX[where][0], key = `d${axis}`;
+    E.set(d.slide, d.sel, { ...d.meta, [key]: clean((d.rec[key] || 0) + offBy(where, d.r, grid().f) / d.k[axis]) });
+    remember(d.before, 'align');
+    changed();
+  }
+
+  // A text key (align, font, color) set to a token, or taken off (null): one undo step.
+  function restyle(key, value) {
+    const c = here(), s = picked;
+    change(() => E.set(c.name, s.sel, { ...meta(s, E.get(c.name, s.sel) || {}), [key]: value }), key);
+  }
+
+  // Where the selection is on the type scale: its font token, else the step nearest the size its text has
+  // now (an SVG part's: its first <text>'s), measured in the same units as the tokens would set it.
+  function fontAt(rec) {
+    if (FONTS.includes(rec.font)) return FONTS.indexOf(rec.font);
+    const el = picked.space === 'svg' && picked.el.localName !== 'text' ? picked.el.querySelector('text') || picked.el : picked.el;
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    const steps = FONTS.map((t) => { ui.ruler.style.fontSize = `var(--t-${t})`; return parseFloat(getComputedStyle(ui.ruler).fontSize); });
+    return steps.reduce((best, px, i) => (Math.abs(px - size) < Math.abs(steps[best] - size) ? i : best), 0);
+  }
+
+  function format(b) {
+    const rec = E.get(picked.slide, picked.sel) || {};
+    if (b.dataset.box) boxAlign(b.dataset.box);
+    else if (b.dataset.align) restyle('align', rec.align === b.dataset.align ? null : b.dataset.align);
+    else if (b.dataset.font === '0') restyle('font', null);
+    else if (b.dataset.font) restyle('font', FONTS[Math.max(0, Math.min(FONTS.length - 1, fontAt(rec) + +b.dataset.font))]);
+    else if (b.dataset.color !== undefined) restyle('color', b.dataset.color || null);
+  }
+
   // ---- undo ----------------------------------------------------------------------------------------------
 
   // Each step keeps the whole edits before and after (they are small), so undo is putting one back.
@@ -461,6 +514,21 @@
 
   // ---- the UI --------------------------------------------------------------------------------------------
 
+  // The format bar's icons, 14 × 14: a guide line and two boxes lined up on it; lines of text.
+  const line = (d) => `<path d="${d}" fill="none" stroke-width="1.4"/>`;
+  const slab = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" stroke="none"/>`;
+  const ICONS = Object.fromEntries(Object.entries({
+    left: line('M1.5 1v12') + slab(3.5, 3, 9, 3) + slab(3.5, 8, 5, 3),
+    center: line('M7 1v12') + slab(2, 3, 10, 3) + slab(4, 8, 6, 3),
+    right: line('M12.5 1v12') + slab(1.5, 3, 9, 3) + slab(5.5, 8, 5, 3),
+    top: line('M1 1.5h12') + slab(3, 3.5, 3, 9) + slab(8, 3.5, 3, 5),
+    middle: line('M1 7h12') + slab(3, 2, 3, 10) + slab(8, 4, 3, 6),
+    bottom: line('M1 12.5h12') + slab(3, 1.5, 3, 9) + slab(8, 5.5, 3, 5),
+    'text-left': line('M1.5 3h11M1.5 6h7M1.5 9h11M1.5 12h5'),
+    'text-center': line('M1.5 3h11M3.5 6h7M1.5 9h11M4.5 12h5'),
+    'text-right': line('M1.5 3h11M5.5 6h7M1.5 9h11M7.5 12h5'),
+  }).map(([k, v]) => [k, `<svg viewBox="0 0 14 14" aria-hidden="true">${v}</svg>`]));
+
   const STYLE = `
     :host { all: initial; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; }
     * { box-sizing: border-box; }
@@ -478,12 +546,13 @@
       font: 600 11px/1.3 ui-monospace, Menlo, Consolas, monospace; }
     .guides b { background: #ff3d8b; }
     .guides b.v { width: 1px; } .guides b.h { height: 1px; }
-    .bar { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); display: flex; flex-wrap: wrap;
-      align-items: center; gap: 4px 12px; max-width: calc(100vw - 20px); padding: 6px 10px; border-radius: 9px;
-      pointer-events: auto; user-select: none; -webkit-user-select: none; cursor: default;
+    .dock { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); display: flex; flex-direction: column;
+      align-items: center; gap: 5px; width: max-content; max-width: calc(100vw - 20px); }
+    .dock.low { top: auto; bottom: 10px; flex-direction: column-reverse; }
+    .bar, .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: 100%; padding: 6px 10px;
+      border-radius: 9px; pointer-events: auto; user-select: none; -webkit-user-select: none; cursor: default;
       font: 12px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8eaed; background: rgba(22, 24, 30, .94);
       box-shadow: 0 6px 24px rgba(0, 0, 0, .35), 0 0 0 1px rgba(255, 255, 255, .08); }
-    .bar.low { top: auto; bottom: 10px; }
     .tag { padding: 2px 6px; border-radius: 4px; background: #ff3d8b; color: #fff; font-weight: 700; letter-spacing: .06em; }
     .name { font-weight: 600; }
     .group { display: inline-flex; align-items: center; gap: 4px; }
@@ -505,6 +574,25 @@
     .status { color: #b4b9bf; }
     .status::before { content: '● '; color: #80868d; }
     .status.ok::before { color: #5cc98a; } .status.warn::before { color: #f2c14e; } .status.bad::before { color: #ef6b6b; }
+    /* the format bar; after the buttons above, so its states outlast their hover. The swatches sit on the
+       slide's own background and show the theme's colours (the variables reach into this shadow root). */
+    .sub { gap: 4px 10px; padding: 4px 8px; }
+    .sub > .group { gap: 2px; }
+    .sub > .group + .group { padding-left: 10px; border-left: 1px solid rgba(255, 255, 255, .1); }
+    .sub button { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 5px; }
+    .sub svg { width: 14px; height: 14px; fill: currentColor; stroke: currentColor; }
+    .sub button.on { background: #2f80ff; color: #fff; }
+    .sub [data-box].on { background: rgba(47, 128, 255, .28); color: #cfe0ff; }
+    .sub .size { min-width: 6.4em; font: 600 11px ui-monospace, Menlo, Consolas, monospace; }
+    .sub .size.auto { color: #80868d; font-weight: 400; }
+    .swatches { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px; border-radius: 11px;
+      background: var(--bg, #fbfaf8); }
+    .swatches button { width: 14px; min-width: 0; height: 14px; padding: 0; border-radius: 50%; background: var(--c);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg, #888) 22%, transparent); transition: transform .1s; }
+    .swatches button:hover:not(:disabled) { background: var(--c); transform: scale(1.2); }
+    .swatches button.on { background: var(--c); box-shadow: 0 0 0 2px var(--bg, #fbfaf8), 0 0 0 3.5px #2f80ff; }
+    .swatches [data-color=""] { --c: linear-gradient(135deg, transparent 43%, #ef6b6b 43% 57%, transparent 57%); }
+    .ruler { position: fixed; visibility: hidden; }
     [hidden] { display: none !important; }`;
 
   // While editing, every element in the slide takes the pointer (so even pointer-events: none layers can be
@@ -522,7 +610,7 @@
       <div class="hover"></div><div class="guides"></div>
       <div class="box">${HANDLES.map((h) => `<i data-h="${h}"></i>`).join('')}</div>
       <div class="coords"></div>
-      <div class="bar">
+      <div class="dock"><div class="bar">
         <span class="tag">EDIT</span><span class="name"></span>
         <span class="group">${button('step-back', '◀', 'Previous step')}<span class="step"></span>${button('step-on', '▶', 'Next step')}</span>
         <span class="crumbs"></span>
@@ -536,10 +624,22 @@
         ${button('reload', 'Reload', 'Take the edits on disk and drop these')}${button('overwrite', 'Overwrite', 'Save these over the edits on disk')}
         ${button('download', 'Download edits.js', "Save the edits as a file for this talk's data/ folder")}
         ${button('done', 'Done (E)', 'Leave the editor')}
-      </div>`;
+      </div>
+      <div class="sub" hidden>
+        <span class="group">${Object.entries(BOX).map(([w, [axis, at, , what]]) => `<button data-box="${w}" title="Box: its ${
+          what} at ${at}% of the frame's ${axis === 'x' ? 'width' : 'height'}">${ICONS[w]}</button>`).join('')}</span>
+        <span class="group text">${ALIGNS.map((a) => `<button data-align="${a}" title="Text: align ${a}">${ICONS[`text-${a}`]}</button>`).join('')}</span>
+        <span class="group text"><button data-font="-1" title="Text: one size smaller on the type scale">A−</button><button
+          data-font="0" class="size"></button><button data-font="1" title="Text: one size larger on the type scale">A+</button></span>
+        <span class="group text"><span class="swatches">${['', ...COLORS].map((c) => `<button data-color="${c}" title="${
+          c ? `Text: --${c}` : 'Text: the slide\'s own colour'}"${c ? ` style="--c: var(--${c})"` : ''}></button>`).join('')}</span></span>
+      </div></div>
+      <i class="ruler"></i>`;
     const $ = (s) => root.querySelector(s);
-    ui = { root, bar: $('.bar'), hover: $('.hover'), box: $('.box'), coords: $('.coords'), guides: $('.guides'),
+    ui = { root, dock: $('.dock'), hover: $('.hover'), box: $('.box'), coords: $('.coords'), guides: $('.guides'),
            name: $('.name'), step: $('.step'), crumbs: $('.crumbs'), status: $('.status'),
+           sub: $('.sub'), size: $('.size'), ruler: $('.ruler'), text: [...root.querySelectorAll('.sub .text')],
+           boxes: [...root.querySelectorAll('[data-box]')],
            nums: [...root.querySelectorAll('input')], do: {} };
     root.querySelectorAll('[data-do]').forEach((b) => { ui.do[b.dataset.do] = b; });
     document.body.append(host);
@@ -562,6 +662,7 @@
       const b = e.target.closest('button');
       if (b && b.dataset.do) act(b.dataset.do);
       else if (b && b.dataset.crumb) select(chain[+b.dataset.crumb]);
+      else if (b && picked && ui.sub.contains(b)) format(b);
     });
     root.querySelectorAll('.box i').forEach((h) => h.addEventListener('pointerdown', (e) => grab(e, h.dataset.h)));
 
@@ -606,7 +707,28 @@
     ui.do.reset.disabled = !picked || !E.get(c.name, picked.sel);
     ui.do['reset-slide'].disabled = !E.get(c.name);
     crumbs(c);
+    formats(c);
     status();
+  }
+
+  // The format bar: there while something is selected, its text controls only for what has text of its own
+  // to set (not an image, a canvas's stage or an SVG drawing whole), each showing what the edit gives now.
+  function formats(c) {
+    ui.sub.hidden = !picked;
+    if (!picked) return;
+    const rec = E.get(c.name, picked.sel) || {};
+    const text = picked.kind !== 'img' && !!picked.el.textContent.trim();
+    for (const g of ui.text) g.hidden = !text;
+    if (!text) return;
+    ui.sub.querySelectorAll('[data-align]').forEach((b) => b.classList.toggle('on', b.dataset.align === rec.align));
+    ui.sub.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === (COLORS.includes(rec.color) ? rec.color : '')));
+    const at = fontAt(rec), set = FONTS.includes(rec.font);
+    ui.size.textContent = set ? rec.font : 'auto';
+    ui.size.classList.toggle('auto', !set);
+    ui.size.title = set ? 'Text: a step of the type scale (--t-*); click for the slide\'s own size'
+      : `Text: the slide's own size, nearest ${FONTS[at]}; A− A+ step from there`;
+    ui.sub.querySelector('[data-font="-1"]').disabled = at <= 0;
+    ui.sub.querySelector('[data-font="1"]').disabled = at >= FONTS.length - 1;
   }
 
   // The selection and the ancestors it could be swapped for, nearest last, and what kind of thing it is.
@@ -667,6 +789,8 @@
       const below = r.bottom + 30 < innerHeight;
       Object.assign(ui.coords.style, { display: 'block', left: `${Math.max(4, r.left)}px`, top: `${below ? r.bottom + 8 : r.top - 26}px` });
     } else ui.coords.style.display = 'none';
+    // a box alignment that holds already is lit
+    if (r) for (const b of ui.boxes) b.classList.toggle('on', Math.abs(offBy(b.dataset.box, r, f)) < 0.05 * u);
     for (const input of ui.nums) {
       input.disabled = !v;
       const text = v ? v[input.dataset.k].toFixed(1) : '';
@@ -688,10 +812,10 @@
   function dock() {
     if (!picked) return;
     const r = rectOf(picked.el);
-    const covered = () => { const b = ui.bar.getBoundingClientRect(); return r.top < b.bottom + 8 && r.bottom > b.top - 8 && r.left < b.right && r.right > b.left; };
+    const covered = () => { const b = ui.dock.getBoundingClientRect(); return r.top < b.bottom + 8 && r.bottom > b.top - 8 && r.left < b.right && r.right > b.left; };
     if (!covered()) return;
-    ui.bar.classList.toggle('low');
-    if (covered()) ui.bar.classList.remove('low');
+    ui.dock.classList.toggle('low');
+    if (covered()) ui.dock.classList.remove('low');
   }
 
   // ---- input ---------------------------------------------------------------------------------------------

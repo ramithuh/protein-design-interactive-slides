@@ -14,7 +14,8 @@ always shows the files as they are on disk), plus the two endpoints the editor t
                           since), nothing is written: the answer is 409 with the edits on disk and their rev.
 
 Listens on 127.0.0.1 only and turns away requests from other sites, so only a page it served can write, and
-only those two files of a talk. Standard library only.
+only those two files of a talk. The text keys of an edit (font, color, align) must be tokens of the design
+language, as web/edits.js reads them. Standard library only.
 """
 
 import argparse
@@ -34,6 +35,13 @@ HEAD = "// Slide layout edits from the slide editor (E in the deck); web/edits.j
 PREFIX = '(window.DATA = window.DATA || {})["edits"] = '
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 SAVING = threading.Lock()  # one save at a time, so two tabs can't both pass the rev check
+# The values the text keys take, the same lists as web/edits.js: the type scale (--t-*), the theme colours
+# (--fg ...), the alignments.
+TOKENS = {
+    "font": ("micro", "caption", "small", "body", "lead", "heading", "display"),
+    "color": ("fg", "muted", "detail", "accent", "done", "plot-1", "plot-2", "plot-3", "plot-4", "plot-5"),
+    "align": ("left", "center", "right"),
+}
 
 
 def dump(edits):
@@ -69,6 +77,18 @@ def write(path, text):
         raise
 
 
+def bad_token(rec):
+    """The first text key of a record, or of its @step / @theme blocks at any depth, that is not a token."""
+    for key, value in rec.items():
+        if key in TOKENS and value not in TOKENS[key]:
+            return f"{key}: {value!r} is not one of {', '.join(TOKENS[key])}"
+        if key.startswith("@") and isinstance(value, dict):
+            found = bad_token(value)
+            if found:
+                return found
+    return None
+
+
 def problem(body):
     """What is wrong with a save request, or None. The selector check matches web/edits.js: a selector that
     could close its CSS rule or open a comment would let the file restyle the whole page."""
@@ -89,6 +109,9 @@ def problem(body):
                 return f"slide {name!r}, {sel!r}: expected an object"
             if any(c in sel for c in "{};<") or "/*" in sel or "*/" in sel:
                 return f"slide {name!r}: {sel!r} is not a selector"
+            token = bad_token(rec)
+            if token:
+                return f"slide {name!r}, {sel!r}: {token}"
     return None
 
 
