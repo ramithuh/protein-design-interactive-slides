@@ -68,8 +68,10 @@
   const FONTS = ['micro', 'caption', 'small', 'body', 'lead', 'heading', 'display'];
   const COLORS = ['fg', 'muted', 'detail', 'accent', 'done', 'plot-1', 'plot-2', 'plot-3', 'plot-4', 'plot-5'];
   const ALIGNS = ['left', 'center', 'right'];
+  const WEIGHTS = ['normal', 'bold'];
   const ANCHOR = { left: 'start', center: 'middle', right: 'end' };
   const oneOf = (list) => (v) => list.includes(v);
+  const fontOk = (v) => FONTS.includes(v) || (finite(v) && v >= 0.6 && v <= 12);
   // bg: a theme colour and how much of it, 5..100 percent (tools/edit_server.py checks the same pattern)
   const TINT = new RegExp(`^(${COLORS.join('|')})/([1-9][0-9]?|100)$`);
   const tint = (v) => typeof v === 'string' && TINT.test(v) && +v.split('/')[1] >= 5;
@@ -88,7 +90,9 @@
     // a size has to win over whatever else sizes the element: limits, a flex item's basis, padding
     { keys: ['w'], css: (r) => ({ width: u(r.w), 'min-width': '0', 'max-width': 'none', flex: 'none', 'box-sizing': 'border-box' }) },
     { keys: ['h'], css: (r) => ({ height: u(r.h), 'min-height': '0', 'max-height': 'none', flex: 'none', 'box-sizing': 'border-box' }) },
-    { keys: ['font'], ok: oneOf(FONTS), text: true, css: (r) => ({ 'font-size': `var(--t-${r.font})` }) },
+    { keys: ['font'], ok: fontOk, text: true, css: (r) => ({ 'font-size': typeof r.font === 'number' ? u(r.font) : `var(--t-${r.font})` }) },
+    { keys: ['weight'], ok: oneOf(WEIGHTS), text: true, css: (r) => ({ 'font-weight': r.weight === 'bold' ? '700' : '400' }) },
+    { keys: ['italic'], ok: (v) => typeof v === 'boolean', text: true, css: (r) => ({ 'font-style': r.italic ? 'italic' : 'normal' }) },
     { keys: ['color'], ok: oneOf(COLORS), text: true, css: (r) => ({ [r.space === 'svg' ? 'fill' : 'color']: `var(--${r.color})` }) },
     { keys: ['align'], ok: oneOf(ALIGNS), text: true, css: (r) => ({ 'text-align': r.align,
       ...(r.space === 'svg' && { 'text-anchor': ANCHOR[r.align] }) }) },

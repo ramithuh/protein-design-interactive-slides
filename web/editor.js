@@ -485,7 +485,17 @@
     else if (d.pop) openPop(d.pop, b);
     else if (d.box) boxAlign(d.box);
     else if (d.align) put('align', rec.align === d.align ? null : d.align);
-    else if (d.font === '0') put('font', null);
+    else if (d.bold !== undefined) {
+      const isBold = parseFloat(getComputedStyle(picked.el).fontWeight) >= 600;
+      put('weight', isBold ? (rec.weight === 'bold' ? null : 'normal') : (rec.weight === 'normal' ? null : 'bold'));
+    } else if (d.italic !== undefined) {
+      const isIt = getComputedStyle(picked.el).fontStyle === 'italic';
+      put('italic', isIt ? (rec.italic === true ? null : false) : (rec.italic === false ? null : true));
+    } else if (d.ftok) put('font', d.ftok);
+    else if (d.fstep) {
+      const cur = typeof rec.font === 'number' ? rec.font : parseFloat(getComputedStyle(picked.el).fontSize) / grid().u;
+      put('font', round(Math.min(12, Math.max(0.6, cur + +d.fstep)), 2));
+    } else if (d.font === '0') put('font', null);
     else if (d.font) put('font', FONTS[Math.max(0, Math.min(FONTS.length - 1, fontAt(rec) + +d.font))]);
     else if (d.color !== undefined) put('color', d.color || null);
     else if (d.hide !== undefined) put('hidden', rec.hidden !== true);
@@ -534,6 +544,10 @@
       ui.pop.innerHTML = pop === 'opacity'
         ? `<div class="row"><input type="range" min="10" max="100" step="5" data-fade title="Opacity"><span class="val"></span><button
             data-unfade title="Fully opaque, as the slide draws it">100%</button></div>`
+        : pop === 'font'
+        ? `<div class="row"><button data-fstep="-0.1" title="−0.1 u">−</button><input data-fnum inputmode="decimal" spellcheck="false" title="Custom font size in u (0.6–12)"><span class="hint">u</span><button
+            data-fstep="0.1" title="+0.1 u">+</button><button data-font="0" title="Back to the slide's own size">Auto</button></div><div class="row">${
+            FONTS.map((f) => `<button data-ftok="${f}" title="--t-${f}">${f}</button>`).join('')}</div>`
         : `<div class="row"><span class="swatches">${COLORS.map((c) => `<button data-fill="${c}" title="Tint: --${c}" style="--c: var(--${
             c})"></button>`).join('')}</span></div><div class="row">${TINTS.map((p) => `<button data-tint="${p}" title="${
             p}% of the colour">${p}%</button>`).join('')}<button data-fill="" title="No tint">Clear</button></div>`;
@@ -542,6 +556,11 @@
       const o = Math.round((typeof rec.opacity === 'number' ? rec.opacity : 1) * 100), range = ui.pop.querySelector('[data-fade]');
       if (!fading) range.value = o;
       ui.pop.querySelector('.val').textContent = `${o}%`;
+    } else if (pop === 'font') {
+      const inp = ui.pop.querySelector('[data-fnum]');
+      const cur = typeof rec.font === 'number' ? rec.font : parseFloat(getComputedStyle(picked.el).fontSize) / grid().u;
+      if (inp !== ui.root.activeElement) inp.value = cur.toFixed(1);
+      ui.pop.querySelectorAll('[data-ftok]').forEach((b) => b.classList.toggle('on', b.dataset.ftok === rec.font));
     } else {
       const [tok, pct] = tintOf(rec.bg);
       ui.pop.querySelectorAll('[data-fill]').forEach((b) => b.classList.toggle('on', !!b.dataset.fill && b.dataset.fill === tok));
@@ -928,9 +947,10 @@
           data-scope="step" title="Edits apply only at the step on show"></button><button data-scope="theme"></button></span>
         <span class="group">${Object.entries(BOX).map(([w, [axis, at, , what]]) => `<button data-box="${w}" title="Box: its ${
           what} at ${at}% of the frame's ${axis === 'x' ? 'width' : 'height'}">${ICONS[w]}</button>`).join('')}</span>
-        <span class="group text">${ALIGNS.map((a) => `<button data-align="${a}" title="Text: align ${a}">${ICONS[`text-${a}`]}</button>`).join('')}</span>
+        <span class="group text">${ALIGNS.map((a) => `<button data-align="${a}" title="Text: align ${a}">${ICONS[`text-${a}`]}</button>`).join('')}<button
+          data-bold title="Bold" style="font-weight:700">B</button><button data-italic title="Italic" style="font-style:italic;font-family:Georgia,serif">I</button></span>
         <span class="group text"><button data-font="-1" title="Text: one size smaller on the type scale">A−</button><button
-          data-font="0" class="size"></button><button data-font="1" title="Text: one size larger on the type scale">A+</button></span>
+          data-pop="font" class="size"></button><button data-font="1" title="Text: one size larger on the type scale">A+</button></span>
         <span class="group text"><span class="swatches">${['', ...COLORS].map((c) => `<button data-color="${c}" title="${
           c ? `Text: --${c}` : 'Text: the slide\'s own colour'}"${c ? ` style="--c: var(--${c})"` : ''}></button>`).join('')}</span></span>
         <span class="group"><button data-hide></button><span class="group z"><button data-z="-1" title="Send back (z-index −1)">${
@@ -969,6 +989,10 @@
     root.addEventListener('change', (e) => {
       if (e.target.dataset.k) typed(e.target.dataset.k, parseFloat(e.target.value));
       else if (e.target.dataset.fade !== undefined) fade(+e.target.value / 100, true);
+      else if (e.target.dataset.fnum !== undefined) {
+        const v = parseFloat(e.target.value);
+        if (Number.isFinite(v)) put('font', round(Math.min(12, Math.max(0.6, v)), 2));
+      }
     });
     root.addEventListener('click', (e) => {
       const b = e.target.closest('button');
@@ -1108,12 +1132,15 @@
     for (const g of ui.text) g.hidden = !text;
     if (!text) return;
     ui.sub.querySelectorAll('[data-align]').forEach((b) => b.classList.toggle('on', b.dataset.align === rec.align));
+    ui.sub.querySelector('[data-bold]').classList.toggle('on', parseFloat(getComputedStyle(picked.el).fontWeight) >= 600);
+    ui.sub.querySelector('[data-italic]').classList.toggle('on', getComputedStyle(picked.el).fontStyle === 'italic');
     ui.sub.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === (COLORS.includes(rec.color) ? rec.color : '')));
-    const size = fontAt(rec), set = FONTS.includes(rec.font);
-    ui.size.textContent = set ? rec.font : 'auto';
-    ui.size.classList.toggle('auto', !set);
-    ui.size.title = set ? 'Text: a step of the type scale (--t-*); click for the slide\'s own size'
-      : `Text: the slide's own size, nearest ${FONTS[size]}; A− A+ step from there`;
+    const size = fontAt(rec), isTok = FONTS.includes(rec.font), isNum = typeof rec.font === 'number';
+    ui.size.textContent = isTok ? rec.font : isNum ? `${rec.font.toFixed(1)}u` : 'auto';
+    ui.size.classList.toggle('auto', !isTok && !isNum);
+    ui.size.title = isTok ? `Text: --t-${rec.font} (click for custom size or auto)`
+      : isNum ? `Text: custom ${rec.font.toFixed(1)} u (click to change or reset)`
+      : `Text: the slide's own size, nearest ${FONTS[size]} (click for custom size)`;
     ui.sub.querySelector('[data-font="-1"]').disabled = size <= 0;
     ui.sub.querySelector('[data-font="1"]').disabled = size >= FONTS.length - 1;
   }

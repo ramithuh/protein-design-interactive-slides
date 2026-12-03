@@ -58,8 +58,15 @@ def number(value):
 
 def bad_key(key, value):
     """Why a key's value is not one web/edits.js takes, or None (keys it doesn't style are anyone's)."""
-    if key in TOKENS and value not in TOKENS[key]:
+    if key == "font":
+        if value not in TOKENS["font"] and not (number(value) and 0.6 <= value <= 12):
+            return f"font: {value!r} is not a token ({', '.join(TOKENS['font'])}) or a number from 0.6 to 12"
+    elif key in TOKENS and value not in TOKENS[key]:
         return f"{key}: {value!r} is not one of {', '.join(TOKENS[key])}"
+    if key == "weight" and value not in ("normal", "bold"):
+        return f"weight: {value!r} is not 'normal' or 'bold'"
+    if key == "italic" and not isinstance(value, bool):
+        return f"italic: {value!r} is not true or false"
     if key == "hidden" and not isinstance(value, bool):
         return f"hidden: {value!r} is not true or false"
     if key == "z" and not (isinstance(value, int) and not isinstance(value, bool) and -99 <= value <= 99):
