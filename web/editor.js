@@ -804,11 +804,13 @@
     .dock { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); display: flex; flex-direction: column;
       align-items: center; gap: 5px; width: max-content; max-width: calc(100vw - 20px); }
     .dock.low { top: auto; bottom: 10px; flex-direction: column-reverse; }
+    .dock.free { transform: none; bottom: auto; flex-direction: column; }
     .bar, .sub, .pop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: 100%; padding: 6px 10px;
       border-radius: 9px; pointer-events: auto; user-select: none; -webkit-user-select: none; cursor: default;
       font: 12px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8eaed; background: rgba(22, 24, 30, .94);
       box-shadow: 0 6px 24px rgba(0, 0, 0, .35), 0 0 0 1px rgba(255, 255, 255, .08); }
-    .tag { padding: 2px 6px; border-radius: 4px; background: #ff3d8b; color: #fff; font-weight: 700; letter-spacing: .06em; }
+    .tag { padding: 2px 6px; border-radius: 4px; background: #ff3d8b; color: #fff; font-weight: 700; letter-spacing: .06em; cursor: grab; }
+    .dock.moving, .dock.moving .tag, .dock.moving .bar, .dock.moving .sub { cursor: grabbing; }
     .name { font-weight: 600; }
     .group { display: inline-flex; align-items: center; gap: 4px; }
     button { font: inherit; color: inherit; background: rgba(255, 255, 255, .08); border: 0; border-radius: 5px;
@@ -886,7 +888,7 @@
       <div class="box">${HANDLES.map((h) => `<i data-h="${h}"></i>`).join('')}</div>
       <div class="coords"></div>
       <div class="dock"><div class="bar">
-        <span class="tag">EDIT</span><span class="name"></span>
+        <span class="tag" title="Drag toolbar to move · double-click to re-dock">⋮⋮ EDIT</span><span class="name"></span>
         <span class="group">${button('step-back', '◀', 'Previous step')}<span class="step"></span>${button('step-on', '▶', 'Next step')}</span>
         <span class="crumbs"></span>
         <span class="group clash" hidden><span>text changed in the slide</span>${button('keep', 'Keep mine',
@@ -958,6 +960,37 @@
       else if (b && picked && (ui.sub.contains(b) || ui.pop.contains(b))) format(b);
     });
     root.querySelectorAll('.box i').forEach((h) => h.addEventListener('pointerdown', (e) => grab(e, h.dataset.h)));
+    // Drag the toolbar from its EDIT grip or any empty bar space; double-click snaps it back to auto-dock.
+    ui.dock.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button, input, label')) return;
+      const start = { x: e.clientX, y: e.clientY }, box = ui.dock.getBoundingClientRect();
+      let moved = false;
+      const move = (ev) => {
+        const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        if (!moved) { moved = true; closePop(); ui.dock.classList.add('moving'); }
+        placeDock(box.left + dx, box.top + dy);
+      };
+      const done = () => {
+        ui.dock.classList.remove('moving');
+        removeEventListener('pointermove', move, true);
+        removeEventListener('pointerup', done, true);
+        removeEventListener('pointercancel', done, true);
+      };
+      addEventListener('pointermove', move, true);
+      addEventListener('pointerup', done, true);
+      addEventListener('pointercancel', done, true);
+    });
+    ui.dock.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button, input, label')) return;
+      dockFree = false;
+      ui.dock.classList.remove('free');
+      ui.dock.style.left = ui.dock.style.top = '';
+      dock();
+    });
+    addEventListener('resize', () => {
+      if (dockFree && active) placeDock(parseFloat(ui.dock.style.left) || 0, parseFloat(ui.dock.style.top) || 0);
+    });
 
     Deck.on('enter', (s) => { if (active && s.index === Reveal.getIndices().h) refresh(); });
     // the slide was rebuilt (it had gone out of range): find the selection again in the new one
@@ -1152,9 +1185,18 @@
       ? `<b class="v" style="display:block;left:${at}px;top:${f.top}px;height:${f.height}px"></b>`
       : `<b class="h" style="display:block;top:${at}px;left:${f.left}px;width:${f.width}px"></b>`)).join('');
   }
-  // The toolbar moves to the other end of the window when it would cover the selection.
+  // The toolbar moves to the other end of the window when it would cover the selection, unless dragged by hand.
+  let dockFree = false;
+  function placeDock(x, y) {
+    dockFree = true;
+    ui.dock.classList.remove('low');
+    ui.dock.classList.add('free');
+    const b = ui.dock.getBoundingClientRect();
+    ui.dock.style.left = `${Math.min(Math.max(x, 6), Math.max(6, innerWidth - b.width - 6))}px`;
+    ui.dock.style.top = `${Math.min(Math.max(y, 6), Math.max(6, innerHeight - b.height - 6))}px`;
+  }
   function dock() {
-    if (!picked) return;
+    if (!picked || dockFree) return;
     const r = rectOf(picked.el);
     const covered = () => { const b = ui.dock.getBoundingClientRect(); return r.top < b.bottom + 8 && r.bottom > b.top - 8 && r.left < b.right && r.right > b.left; };
     if (!covered()) return;
