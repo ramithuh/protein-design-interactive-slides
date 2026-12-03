@@ -264,6 +264,10 @@
     else {
       const own = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
       if (own.length === 1) o = { node: own[0], text: own[0].data, full: el.textContent };
+      else if (!own.length && el.children.length === 1 && !el.children[0].children.length) {
+        const inner = [...el.children[0].childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
+        if (inner.length === 1) o = { node: inner[0], text: inner[0].data, full: el.textContent };
+      }
     }
     if (o) ORIG.set(el, o);
     return o;
@@ -295,11 +299,13 @@
     for (const el of shown) {
       if (want.has(el)) continue;
       shown.delete(el);
-      if (el.isConnected && !el.isContentEditable) put(el, ORIG.get(el), ORIG.get(el).text);
+      const o = ORIG.get(el), box = o && o.node ? o.node.parentElement : el;
+      if (el.isConnected && box && !box.isContentEditable) put(el, o, o.text);
     }
     for (const [el, value] of want) {
-      if (el.isContentEditable) continue;
-      put(el, ORIG.get(el), value);
+      const o = ORIG.get(el), box = o && o.node ? o.node.parentElement : el;
+      if (box && box.isContentEditable) continue;
+      put(el, o, value);
       shown.add(el);
     }
     clashes = found;

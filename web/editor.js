@@ -209,8 +209,9 @@
   function kindOf(el) {
     if (inSvg(el)) return 'svg';
     if (IMAGES.has(el.localName)) return 'img';
-    const words = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
-    return words && [...el.children].every((c) => INLINE.has(c.localName)) ? 'text' : 'box';
+    const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+    const wrapped = !own && el.children.length === 1 && INLINE.has(el.children[0].localName) && el.textContent.trim();
+    return (own || wrapped) && [...el.children].every((c) => INLINE.has(c.localName)) ? 'text' : 'box';
   }
 
   // ---- selectors -----------------------------------------------------------------------------------------
@@ -563,20 +564,22 @@
     const source = textable(el) ? E.source(el) : null;   // first: what the slide wrote, before any typing
     if (source === null) { tell("double-click types into text with no markup between its words; edit the rest in the slide's code"); return; }
     if (getComputedStyle(el).visibility === 'hidden') { tell('it is hidden: show it first (the eye)'); return; }
-    const c = here(), nodes = [...el.childNodes];
-    typingIn = { el, slide: c.name, sel: picked.sel, source, nodes,
+    const own = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
+    const target = !own.length && el.children.length === 1 && !el.children[0].children.length ? el.children[0] : el;
+    const c = here(), nodes = [...target.childNodes];
+    typingIn = { el, target, slide: c.name, sel: picked.sel, source, nodes,
       data: nodes.map((n) => (n.nodeType === Node.TEXT_NODE ? n.data : null)),
-      slot: el.children.length ? nodes.find((n) => n.nodeType === Node.TEXT_NODE && n.data.trim()) : null,
-      attrs: [el, ...el.children].map((n) => [n, n.getAttribute('contenteditable'), n.getAttribute('spellcheck')]),
-      multi: /pre|break-spaces/.test(getComputedStyle(el).whiteSpace) };   // Enter makes a new line in it
+      slot: target.children.length ? nodes.find((n) => n.nodeType === Node.TEXT_NODE && n.data.trim()) : null,
+      attrs: [target, ...target.children].map((n) => [n, n.getAttribute('contenteditable'), n.getAttribute('spellcheck')]),
+      multi: /pre|break-spaces/.test(getComputedStyle(target).whiteSpace) };   // Enter makes a new line in it
     typingIn.before = readText(typingIn);
-    for (const k of el.children) k.setAttribute('contenteditable', 'false');
-    el.setAttribute('spellcheck', 'false');
-    try { el.contentEditable = 'plaintext-only'; } catch (err) { /* not in this browser */ }
-    if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true';
-    el.addEventListener('blur', onTextBlur);
-    el.focus({ preventScroll: true });
-    caret(el, typingIn.slot, x, y);
+    for (const k of target.children) k.setAttribute('contenteditable', 'false');
+    target.setAttribute('spellcheck', 'false');
+    try { target.contentEditable = 'plaintext-only'; } catch (err) { /* not in this browser */ }
+    if (target.contentEditable !== 'plaintext-only') target.contentEditable = 'true';
+    target.addEventListener('blur', onTextBlur);
+    target.focus({ preventScroll: true });
+    caret(target, typingIn.slot, x, y);
     refresh();
   }
   // The word double-clicked, selected as a double-click does in text; else all the words.
@@ -597,7 +600,7 @@
   // browser's own select-all goes astray in an element that starts with an uneditable part)
   function selectWords() {
     const t = typingIn, range = document.createRange();
-    range.selectNodeContents(t.slot && t.slot.isConnected ? t.slot : t.el);
+    range.selectNodeContents(t.slot && t.slot.isConnected ? t.slot : t.target);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   }
@@ -613,7 +616,7 @@
         if (n.localName === 'br') out += '\n'; else n.childNodes.forEach(walk);
       }
     };
-    t.el.childNodes.forEach(walk);
+    t.target.childNodes.forEach(walk);
     return out;
   }
   // Focus going elsewhere on the page keeps the text; the window losing focus (another app) doesn't end it.
@@ -625,9 +628,9 @@
     const t = typingIn;
     if (!t) return;
     typingIn = null;
-    t.el.removeEventListener('blur', onTextBlur);
-    const text = keep && t.el.isConnected ? readText(t) : null;
-    t.el.replaceChildren(...t.nodes);
+    t.target.removeEventListener('blur', onTextBlur);
+    const text = keep && t.target.isConnected ? readText(t) : null;
+    t.target.replaceChildren(...t.nodes);
     t.nodes.forEach((n, i) => { if (t.data[i] !== null) n.data = t.data[i]; });
     for (const [n, editable, spell] of t.attrs) { reattr(n, 'contenteditable', editable); reattr(n, 'spellcheck', spell); }
     const sel = getSelection();
