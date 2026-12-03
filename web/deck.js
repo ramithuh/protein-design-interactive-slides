@@ -20,7 +20,7 @@
 //   });
 //
 // and the deck page lists the modules in order, then calls Deck.start({title}). Press T to switch theme,
-// L for a laser pointer; left click steps forward, right click back.
+// L for a laser pointer, E to move and resize things (web/editor.js); left click steps forward, right click back.
 //
 // Helpers for slides: Deck.show(frame, step, animate) reveals the elements marked data-from="k" (shown from
 // step k on) or data-show="1 3" (shown on exactly those steps); Deck.points([...]) writes a numbered column
@@ -92,6 +92,12 @@
   // reverse moves) and jumps elsewhere; 'all' also fades back the plain reveals and charts of every slide.
   let smoothBack = 'none';
 
+  // The slide editor sits beside this file, wherever the talk is.
+  const EDITOR = new URL('editor.js', document.currentScript.src).href;
+  let editorLoad = null;
+  const editor = () => editorLoad || (editorLoad = new Promise((resolve, reject) => document.head.append(
+    Object.assign(document.createElement('script'), { src: EDITOR, onload: resolve, onerror: reject }))));
+
   function start({ title, smoothBack: back = 'none' }) {
     document.title = title;
     smoothBack = back;
@@ -125,6 +131,14 @@
       q.set('theme', theme === 'light' ? 'dark' : 'light');
       location.href = `${location.pathname}?${q}${location.hash}`;
     });
+    // E: the slide editor (web/editor.js), loaded on first use. ?edit=1 opens it, and so does a reload while
+    // it is open (T), but not in the speaker view's previews of the deck, which are iframes.
+    Reveal.addKeyBinding({ keyCode: 69, key: 'E', description: 'Edit the layout' }, () => editor().then(() => Deck.editor.toggle()));
+    let editing = false;
+    try { editing = sessionStorage.getItem(`deck-edit:${location.pathname}`) === '1'; } catch (err) { /* storage off */ }
+    if (window.self === window.top && (editing || new URLSearchParams(location.search).get('edit') === '1')) {
+      editor().then(() => Deck.editor.open());
+    }
     // A laser pointer for the talk: L toggles a dot that follows the mouse. The dot is pointer-events: none,
     // so the draggable 3D slides still take their drags, and it only appears once the mouse has moved. This
     // takes L over from Reveal, which binds it to navigate-right alongside the right arrow; the arrow stays.
@@ -202,7 +216,7 @@
       sync(e);
       // The overview shows slides complete (Reveal's convention): jump live ones to their last step.
       for (const s of slides) {
-        if (s.state === 'live') Promise.resolve(s.ctrl.enter(s.def.steps || 1, false)).then(() => s.ctrl && s.ctrl.leave && s.ctrl.leave());
+        if (s.state === 'live') Promise.resolve(enter(s, s.def.steps || 1, false)).then(() => s.ctrl && s.ctrl.leave && s.ctrl.leave());
       }
       fillOverview();
     });
@@ -271,7 +285,20 @@
     s.frame.replaceChildren();
     s.ctrl = s.def.mount(s.frame, { theme, palette: PALETTES[theme], data: window.DATA || {}, M: window.ManimWeb, css, esc });
     s.state = 'live';
+    emit('mount', s);
   }
+  // Every step goes through here, so the frame's data-step always names the step on show (web/edits.js styles
+  // per step with it) and the slide editor hears of it (Deck.on).
+  function enter(s, step, animate) {
+    s.frame.dataset.step = step;
+    const result = s.ctrl.enter(step, animate);
+    emit('enter', s);
+    return result;
+  }
+  const hooks = { mount: [], enter: [] };
+  const about = (s) => ({ name: s.name, frame: s.frame, section: s.section, index: slides.indexOf(s),
+                          step: Number(s.frame.dataset.step) || 1, steps: s.def.steps || 1 });
+  const emit = (type, s) => hooks[type].forEach((fn) => fn(about(s)));
 
   // Picture every canvas while the slide is laid out. A WebGL canvas can only be read in the task that
   // drew it, so the module's freeze() redraws first. Taken after each step, because by the time a slide
@@ -365,7 +392,7 @@
         animate = allowed && now - lastBack > BACK_REPEAT ? 'back' : false;
         lastBack = now;
       }
-      Promise.resolve(busy(s.ctrl.enter(step, animate))).then(() => {
+      Promise.resolve(busy(enter(s, step, animate))).then(() => {
         if (Reveal.getIndices().h === i && !Reveal.isOverview()) capture(s);
       });
     });
@@ -404,7 +431,7 @@
         if (!Reveal.isOverview()) break;
         if (s.state !== 'empty' || !s.section.getClientRects().length) continue;
         mount(s);
-        await s.ctrl.enter(s.def.steps || 1, false);
+        await enter(s, s.def.steps || 1, false);
         capture(s);
         if (Math.abs(i - Reveal.getIndices().h) > KEEP) freeze(s); else s.ctrl.leave && s.ctrl.leave();
         await new Promise(requestAnimationFrame);
@@ -464,5 +491,14 @@
     topicsOf(num) { return topics[String(num)] || []; },
     // The running controller of a slide (null unless it is live): handy for tests and the console.
     controller(name) { const s = slides.find((x) => x.name === name); return s ? s.ctrl : null; },
+    // For the slide editor: Deck.on('mount' | 'enter', ({ name, frame, section, step, steps, index }) => ...)
+    // (returns a function that stops listening), the slide on show, and new pictures of its canvases for the
+    // overview once an edit has moved them.
+    on(type, fn) {
+      hooks[type].push(fn);
+      return () => { const i = hooks[type].indexOf(fn); if (i >= 0) hooks[type].splice(i, 1); };
+    },
+    current() { const s = slides[Reveal.getIndices().h]; return s ? about(s) : null; },
+    recapture() { const s = slides[Reveal.getIndices().h]; if (s) capture(s); },
   };
 })();

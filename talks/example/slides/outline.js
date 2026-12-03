@@ -35,6 +35,7 @@ Deck.topics({
     ['Small molecules', ['molecule'], 'ball and stick with a Mol*-like look'],
     ['Proteins', ['protein'], 'a cartoon from any PDB or mmCIF file'],
     ['Checking a design', ['design-task', 'design-clash'], 'an enzyme design against its request: zoom in, out, and elsewhere'],
+    ['A trajectory, live', ['trajectory'], 'a generation trajectory you can play, scrub and turn'],
   ],
 });
 Deck.expand('2');

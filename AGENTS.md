@@ -19,9 +19,11 @@ refresh the browser. Decks work offline and straight from disk (`file://`).
 | `web/deck.css` | **The design language**: type scale, colours, layout grid, footer, step reveals, points column, chart layout. |
 | `web/manim.js` | `Deck.manim`: a manim-web scene that plays one step per click. |
 | `web/plots.js` | `Deck.groupedBars`: the one bar-chart layout. |
-| `web/addons/` | The 3D add-on: `molstar.js` (a Mol*-like look), `cartoon.js` (protein cartoons), `turntable.js` (drag/zoom/rock stage with camera moves), `atoms.js` (ball-and-stick, target cages). Only talks that show molecules load these. |
+| `web/edits.js` | `Deck.edits`: layout edits as data. Applies a talk's `data/edits.js` (where elements were moved and how big they were made; their text's size, colour and alignment as design tokens; hidden, z-order, opacity and a theme-colour tint; all per step and theme if need be) as one stylesheet, and replaced words (`text`) on the slides as they are built, never over words the slide's code has changed since (those are reported as conflicts); the slides' code is untouched. Every talk loads it after `deck.js`. |
+| `web/editor.js` | The slide editor, loaded on E (or `?edit=1`): select, drag with snapping, resize, nudge, undo; double-click text to type into it on the slide. A format bar picks where edits go (All / Step k / this theme), lines a box up with the layout grid, sets text alignment, a type-scale size and a theme colour (tokens only), and hides (hidden elements stay selectable as ghosts), restacks, fades or tints the selection. Writes only `data/edits.*` through `tools/edit_server.py`; without it, keeps a browser draft and downloads `edits.js`. |
+| `web/addons/` | The 3D add-on: `molstar.js` (a Mol*-like look), `cartoon.js` (protein cartoons), `turntable.js` (drag/zoom/rock stage with camera moves), `atoms.js` (ball-and-stick, target cages), `trajectory.js` (a generation trajectory played live). Only talks that show molecules load these. |
 | `talks/<name>/` | One talk: `index.html` (the slide order), `slides/*.js`, `data/*.js`. `talks/example/` shows every feature. |
-| `tools/` | `check_deck.py` (headless check of a deck), `export_pdf.py` (a PDF of pictures, per slide or per click), `build_site.sh` (the published site), `deploy_pages.sh` (manual upload to Cloudflare Pages), `prep_protein.py` (structure → cartoon data), `prep_amino_acids.py` (the alphabet slides' RDKit drawings and 3D stretch), `vendor_manim_web.sh`. |
+| `tools/` | `check_deck.py` (headless check of a deck), `edit_server.py` (serves the repo for live work and saves the editor's edits to `<talk>/data/edits.json` + `.js`), `export_pdf.py` (a PDF of pictures, per slide or per click), `build_site.sh` (the published site), `deploy_pages.sh` (manual upload to Cloudflare Pages), `prep_protein.py` (structure → cartoon data), `prep_amino_acids.py` (the alphabet slides' RDKit drawings and 3D stretch), `prep_rfd3_trajectory.py` (RFdiffusion3 trajectories → the player's data; `demo_rfd3_run.py` writes a synthetic run), `vendor_manim_web.sh`. |
 | `vendor/` | manim-web, Reveal.js, the Lato font — each with its licence. Never load anything from a CDN. |
 
 ## The slide contract
@@ -187,4 +189,4 @@ appears at `/talks/<name>/`; link it from the root `index.html` if it should be 
 ## Keys while presenting
 
 →/← or left/right click: step · S: speaker notes · O: overview · F: fullscreen · T: dark/light · L: laser
-pointer · Esc: leave overview. URL `#/n` jumps to slide n.
+pointer · E: layout editor · Esc: leave overview. URL `#/n` jumps to slide n.
