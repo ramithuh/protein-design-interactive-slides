@@ -28,9 +28,9 @@ Deck.slide('title', {
     // the keys, for whoever opens the deck: not part of the talk, so they sit low and quiet
     css(`.ti-repo { position: absolute; left: 8%; top: 59.5%; margin: 0; font-size: var(--t-body); }
       .ti-repo a { color: var(--accent); text-decoration: none; }
-      .ti-edit { position: absolute; left: 8%; right: 4.2%; top: 81.5%; margin: 0; font-size: var(--t-caption); }
+      .ti-edit { position: absolute; left: 8%; right: 4.2%; top: 84.5%; margin: 0; font-size: var(--t-caption); }
       .ti-edit kbd { margin: 0 .25em; }
-      .ti-keys { position: absolute; left: 8%; right: 2.5%; top: 87%; margin: 0; display: flex; flex-wrap: wrap;
+      .ti-keys { position: absolute; left: 8%; right: 2.5%; top: 90%; margin: 0; display: flex; flex-wrap: wrap;
         align-items: center; gap: .4em .75em; font-size: var(--t-caption); }
       .ti-keys kbd { margin-right: .35em; }
       .ti-key-new { display: inline-flex; align-items: center; padding: .18em .55em .18em .4em; margin: -.18em 0;
