@@ -31,7 +31,8 @@
 //   text    { value, origHash }: its own words replaced (HTML text only; the slide's markup around them stays).
 //           origHash is the hash (hash() below) of the words the slide had when they were edited: if the slide's
 //           code now has other words there, the edit is not applied but reported (conflicts(), audit()).
-//           Never per step or theme.
+//           In value, *these* show in italic (<em>), **these** in bold (<strong>), ***these*** in both, and a
+//           line break (\n) as one (<br>); the rest is text, never HTML. Never per step or theme.
 //   @k      overrides at step k only (exactly k, like data-show); @dark, @light: in one theme only.
 //           A block overrides only the keys it gives; where a step's and a theme's both give one, the
 //           step's wins. Blocks nest for one step in one theme: '@2': { '@dark': {...} }.
@@ -43,7 +44,8 @@
 // into that block) · reset(slide, sel?) · resolve(rec, step, theme) (a record as it applies there) · audit()
 // (does every selector still find one element, the same one, with the words its text edit was made on?) ·
 // conflicts() (the text edits that were not) · source(el) (the words the slide wrote in el, or null if it has
-// none to edit) · hash(text) · toJSON() · toJS() (the text of data/edits.js) · apply(data?) (restyle and
+// none to edit) · unmark(el) (el's text edit shown as typed, *marks* and line breaks and all, for typing into;
+// apply() draws it again; true if el shows a text edit) · hash(text) · toJSON() · toJS() (the text of data/edits.js) · apply(data?) (restyle and
 // retext; given data, replace the edits with it first) · loadLocal(key?) · saveLocal(key?) (a draft in this
 // browser) · tokens (what font, color and align take). Load this after deck.js; data/edits.js may come
 // anywhere.
@@ -244,7 +246,9 @@
   // its value in place of the words the slide wrote there, which are kept (ORIG) the first time it is seen, so
   // taking the edit off (reset, undo) puts them back without a reload. Only an element's own words change:
   // all of its text when it has no elements inside, else its one text node with words (a point's title beside
-  // its number); markup around them stays as the slide made it.
+  // its number); markup around them stays as the slide made it. Words with marks (*em*, **strong**) or line
+  // breaks are drawn in one <deck-text> in their place, so a flex row (a point's title) keeps them one item
+  // with its spaces; taking it out puts the slide's own text node back.
 
   // The hash a text edit keeps of the words it replaced: FNV-1a (32 bits) of their UTF-8, whitespace runs
   // as one space and trimmed (so reindenting the slide's code is no change), as 8 hex digits.
@@ -255,7 +259,9 @@
     return h.toString(16).padStart(8, '0');
   }
 
-  const ORIG = new WeakMap();   // element -> { node: its text node with words (null: its whole text), text, full }
+  // element -> { node: its text node with words (null: its whole text), parent: the element they are in, text, full }
+  const ORIG = new WeakMap();
+  const drawn = new WeakMap();  // element -> { text, words: the <deck-text> drawing its marks }
   const shown = new Set();      // elements showing an edited text now
   let clashes = new Map();      // `${slide} ${sel}` -> a text edit whose words the slide no longer has
 
@@ -264,22 +270,60 @@
     if (ORIG.has(el)) return ORIG.get(el);
     if (!(el instanceof HTMLElement)) return null;
     let o = null;
-    if (!el.children.length) o = { node: null, text: el.textContent, full: el.textContent };
+    if (!el.children.length) o = { node: null, parent: el, text: el.textContent, full: el.textContent };
     else {
       const own = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
-      if (own.length === 1) o = { node: own[0], text: own[0].data, full: el.textContent };
+      if (own.length === 1) o = { node: own[0], parent: el, text: own[0].data, full: el.textContent };
       else if (!own.length && el.children.length === 1 && !el.children[0].children.length) {
         const inner = [...el.children[0].childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
-        if (inner.length === 1) o = { node: inner[0], text: inner[0].data, full: el.textContent };
+        if (inner.length === 1) o = { node: inner[0], parent: el.children[0], text: inner[0].data, full: el.textContent };
       }
     }
     if (o) ORIG.set(el, o);
     return o;
   }
+
+  // A text edit's marks, as Markdown has them: *em*, **strong**, ***both***, hugging their words (so a star
+  // between spaces, as in 2 * 3, stays a star), not nested; they may span a line break. The words they mark
+  // and the line breaks (\n, as <br>), drawn in a <deck-text> made of elements and text nodes (never parsed
+  // as HTML); null if the text has neither.
+  const MARKS = /(^|[^*])(\*{1,3})([^\s*](?:[^*]*[^\s*])?)\2(?!\*)/g;
+  const lines = (into, s) => s.split('\n').forEach((line, i) => {
+    if (i) into.append(document.createElement('br'));
+    if (line) into.append(line);
+  });
+  function marked(text) {
+    const words = document.createElement('deck-text');
+    let from = 0;
+    for (const m of text.matchAll(MARKS)) {
+      const at = m.index + m[1].length, n = m[2].length;
+      let run = document.createElement(n === 2 ? 'strong' : 'em');
+      lines(run, m[3]);
+      if (n === 3) { const strong = document.createElement('strong'); strong.append(run); run = strong; }
+      lines(words, text.slice(from, at));
+      words.append(run);
+      from = m.index + m[0].length;
+    }
+    if (!from && !text.includes('\n')) return null;
+    lines(words, text.slice(from));
+    return words;
+  }
+
   const textNow = (el, o) => (o.node ? o.node.data : el.textContent);
-  function put(el, o, text) {
-    if (textNow(el, o) === text) return;
-    if (o.node) o.node.data = text; else el.textContent = text;
+  // Show text as el's words: its marks and line breaks drawn (mark: false, as typed: the slide's own words, or
+  // for typing into, where a plaintext editable shows a \n as a new line).
+  function put(el, o, text, mark = true) {
+    const was = drawn.get(el);
+    if (was && mark && was.text === text) return;
+    const words = mark && /[*\n]/.test(text) ? marked(text) : null;
+    if (!was && !words && textNow(el, o) === text) return;
+    drawn.delete(el);
+    if (was && o.node) was.words.replaceWith(o.node);   // the slide's own text node, back in its place
+    if (words) {
+      if (o.node) o.node.replaceWith(words); else el.replaceChildren(words);
+      drawn.set(el, { text, words });
+    } else if (o.node) o.node.data = text;
+    else el.textContent = text;
   }
 
   // Every built slide's text edits, as the edits now say: applied where the slide still has the words they
@@ -303,12 +347,12 @@
     for (const el of shown) {
       if (want.has(el)) continue;
       shown.delete(el);
-      const o = ORIG.get(el), box = o && o.node ? o.node.parentElement : el;
-      if (el.isConnected && box && !box.isContentEditable) put(el, o, o.text);
+      const o = ORIG.get(el);
+      if (el.isConnected && !o.parent.isContentEditable) put(el, o, o.text, false);
     }
     for (const [el, value] of want) {
-      const o = ORIG.get(el), box = o && o.node ? o.node.parentElement : el;
-      if (box && box.isContentEditable) continue;
+      const o = ORIG.get(el);
+      if (o.parent.isContentEditable) continue;
       put(el, o, value);
       shown.add(el);
     }
@@ -413,6 +457,11 @@
     conflicts: () => [...clashes.values()].map(clone),
     resolve: (rec, step = null, theme = null) => resolve(isObj(rec) ? rec : {}, step, theme),
     source(el) { const o = original(el); return o ? o.text : null; },
+    unmark(el) {
+      const o = ORIG.get(el), was = drawn.get(el);
+      if (o && was) put(el, o, was.text, false);
+      return shown.has(el);
+    },
     hash,
     toJSON: () => canonical(clone(state())),
     // byte for byte what tools/edit_server.py writes

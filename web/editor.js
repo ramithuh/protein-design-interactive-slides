@@ -12,9 +12,12 @@
 //   arrows       nudge 0.5 u (Shift 0.1 u, Alt 2 u)
 //   double-click type into text where it is on the slide (a heading, a paragraph, a point's title or sub-line:
 //                words with only inline markup around them). Enter keeps it (Ctrl/⌘+Enter where the text keeps
-//                its line breaks), and so does a click elsewhere, as one undo step; Esc puts it back. While
-//                typing, every key is the text's. A text edit whose words the slide's code has changed since is
-//                not shown: select the element for Keep mine (the edit, on the new words) or Use source
+//                its line breaks), and so does a click elsewhere, as one undo step; Shift+Enter breaks the line
+//                there (kept as \n, drawn as <br>); Esc puts it back. While
+//                typing, every key is the text's, but Ctrl/⌘+I and Ctrl/⌘+B (or I and B in the format bar):
+//                the selected words in or out of *italic* or **bold** marks, which show as typed until it ends.
+//                A text edit whose words the slide's code has changed since is not shown: select the element
+//                for Keep mine (the edit, on the new words) or Use source
 //   Ctrl/⌘+Z     undo (Shift or Ctrl+Y: redo) · Ctrl/⌘+S: save now
 //   toolbar      the step (◀ ▶); the selection and its ancestors (click one to select it); x, y, w, h in u
 //                from the frame's top-left (type a value and press Enter); undo, redo; reset the selection or
@@ -62,9 +65,10 @@
   // what a key means when no edit gives it, so setting it to that is taking the edit off
   const NEUTRAL = { hidden: false, z: 0, opacity: 1 };
   const NUDGE = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  const WORDS = 'deck-text';   // a text edit's words drawn with their marks (web/edits.js): the element's own words
   // words inside text: a press on one selects the text around it
   const INLINE = new Set(['a', 'abbr', 'b', 'br', 'cite', 'code', 'em', 'i', 'kbd', 'mark', 'q', 's', 'small',
-    'span', 'strong', 'sub', 'sup', 'time', 'u', 'var', 'wbr']);
+    'span', 'strong', 'sub', 'sup', 'time', 'u', 'var', 'wbr', WORDS]);
   // inline, but boxes all the same (they can be moved and sized)
   const REPLACED = new Set(['img', 'svg', 'video', 'canvas', 'iframe', 'object', 'embed', 'input', 'button', 'select', 'textarea']);
   const IMAGES = new Set(['img', 'svg', 'video', 'picture', 'iframe', 'object', 'embed']);
@@ -100,6 +104,11 @@
   const inSvg = (el) => el instanceof SVGElement && !!el.ownerSVGElement;
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   const words = (s) => String(s).replace(/\s+/g, ' ').trim();
+  // Typed words as a text edit keeps them: each whitespace run one space, but a line break (Shift+Enter), which
+  // stays one (\n) with no space beside it and none at either end. A space at either end stays: beside markup
+  // (<b>Note:</b> words) it is the gap between them.
+  const lines = (s) => String(s).replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n')
+    .replace(/^\n+|\n+$/g, '');
   // edits compared by content: keys in any order, whatever the rev
   const keyed = (x) => JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, v[key]])) : v));
@@ -143,12 +152,13 @@
 
   // ---- what can be selected ------------------------------------------------------------------------------
 
-  // The element a press on `el` means: words select the text block around them, a canvas its host (a 3D or
-  // manim-web stage is moved whole), an SVG tspan its text. null for what is never a target (SVG defs).
+  // The element a press on `el` means: words select the text block around them (an edit's marked words too,
+  // a flex item in a point's title), a canvas its host (a 3D or manim-web stage is moved whole), an SVG tspan
+  // its text. null for what is never a target (SVG defs).
   function movable(el, frame) {
     for (; el && el !== frame; el = el.parentElement) {
       const tag = el.localName;
-      if (tag === 'canvas') continue;
+      if (tag === 'canvas' || tag === WORDS) continue;
       if (inSvg(el)) {
         if (el.closest('defs, marker, clipPath, mask, pattern, symbol')) return null;
         if (tag === 'tspan' || tag === 'textPath') continue;
@@ -209,7 +219,7 @@
   function kindOf(el) {
     if (inSvg(el)) return 'svg';
     if (IMAGES.has(el.localName)) return 'img';
-    const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+    const own = [...el.childNodes].some((n) => (n.nodeType === Node.TEXT_NODE && n.textContent.trim()) || n.localName === WORDS);
     const wrapped = !own && el.children.length === 1 && INLINE.has(el.children[0].localName) && el.textContent.trim();
     return (own || wrapped) && [...el.children].every((c) => INLINE.has(c.localName)) ? 'text' : 'box';
   }
@@ -583,6 +593,9 @@
     const source = textable(el) ? E.source(el) : null;   // first: what the slide wrote, before any typing
     if (source === null) { tell("double-click types into text with no markup between its words; edit the rest in the slide's code"); return; }
     if (getComputedStyle(el).visibility === 'hidden') { tell('it is hidden: show it first (the eye)'); return; }
+    // an edit's *marks* and line breaks as typed (a \n: a new line in the editable), to type into too; endText
+    // draws them again
+    const edited = E.unmark(el);
     const own = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
     const target = !own.length && el.children.length === 1 && !el.children[0].children.length ? el.children[0] : el;
     const c = here(), nodes = [...target.childNodes];
@@ -591,6 +604,12 @@
       slot: target.children.length ? nodes.find((n) => n.nodeType === Node.TEXT_NODE && n.data.trim()) : null,
       attrs: [target, ...target.children].map((n) => [n, n.getAttribute('contenteditable'), n.getAttribute('spellcheck')]),
       multi: /pre|break-spaces/.test(getComputedStyle(target).whiteSpace) };   // Enter makes a new line in it
+    // The slide's own words as they show, each whitespace run one space (an editable shows its code's line
+    // breaks and indents), so every line break in what is typed is one meant: Shift+Enter's or an edit's.
+    // endText puts the slide's text back as it was.
+    if (!typingIn.multi && !edited) {
+      for (const n of nodes) if (n.nodeType === Node.TEXT_NODE && n.data.trim()) n.data = n.data.replace(/\s+/g, ' ');
+    }
     typingIn.before = readText(typingIn);
     for (const k of target.children) k.setAttribute('contenteditable', 'false');
     target.setAttribute('spellcheck', 'false');
@@ -641,6 +660,38 @@
   // Focus going elsewhere on the page keeps the text; the window losing focus (another app) doesn't end it.
   function onTextBlur() { if (typingIn && document.hasFocus()) endText(true); }
 
+  // The words selected while typing in or out of italic (n = 1: *…*) or bold (n = 2: **…**), counting the
+  // marks around them (***…*** is both), and selected again to toggle back. Through the browser's own
+  // typing, so its undo takes it back too. false if no words are selected in the text.
+  function mark(n) {
+    const sel = getSelection(), r = sel.rangeCount ? sel.getRangeAt(0) : null, node = r && r.startContainer;
+    if (!r || r.collapsed || node !== r.endContainer || node.nodeType !== Node.TEXT_NODE
+        || !node.parentElement.isContentEditable || !typingIn.target.contains(node)) return false;
+    const s = node.data;
+    let a = r.startOffset, b = r.endOffset, k = 0;
+    while (a < b && /[\s*]/.test(s[a])) a++;     // the words, without spaces or marks at their ends
+    while (b > a && /[\s*]/.test(s[b - 1])) b--;
+    if (a === b) return false;
+    while (k < 3 && s[a - k - 1] === '*' && s[b + k] === '*') k++;
+    const m = (n === 1 ? k % 2 === 1 : k >= 2) ? k - n : k + n, words = s.slice(a, b);
+    const text = '*'.repeat(m) + words + '*'.repeat(m);
+    r.setStart(node, a - k);
+    r.setEnd(node, b + k);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    let at = node, end = a - k + m + words.length;
+    if (document.execCommand('insertText', false, text)) { at = sel.focusNode; end = sel.focusOffset - m; }
+    else node.replaceData(a - k, b - a + 2 * k, text);
+    if (at.nodeType === Node.TEXT_NODE && end >= words.length) {
+      const again = document.createRange();
+      again.setStart(at, end - words.length);
+      again.setEnd(at, end);
+      sel.removeAllRanges();
+      sel.addRange(again);
+    }
+    return true;
+  }
+
   // Stop typing: keep the words (one undo step) or not. Either way the element gets back the very nodes and
   // attributes it had, and web/edits.js shows the text the edits now give it.
   function endText(keep) {
@@ -652,14 +703,17 @@
     t.target.replaceChildren(...t.nodes);
     t.nodes.forEach((n, i) => { if (t.data[i] !== null) n.data = t.data[i]; });
     for (const [n, editable, spell] of t.attrs) { reattr(n, 'contenteditable', editable); reattr(n, 'spellcheck', spell); }
+    E.apply();   // the marks drawn again, as they were (a change below draws its own)
     const sel = getSelection();
     if (sel.rangeCount && t.el.contains(sel.anchorNode)) sel.removeAllRanges();
     if (text !== null) {
-      const value = t.multi ? text : text.replace(/\s+/g, ' '), raw = E.get(t.slide, t.sel) || {};
+      // the words and their line breaks (where the text keeps its whitespace, all of it), and what shows of them
+      const value = t.multi ? text : lines(text), raw = E.get(t.slide, t.sel) || {};
+      const shows = (s) => lines(s).trim();
       if (!value.trim()) tell('no words left: to take it off the slide, hide it (the eye)');
-      else if (words(value) !== words(t.before)) {
+      else if (shows(value) !== shows(t.before)) {
         change(() => E.set(t.slide, t.sel, { ...meta({ el: t.el, space: 'u' }, raw),
-          text: words(value) === words(t.source) ? null : { value, origHash: E.hash(t.source) } }), 'text', t);
+          text: shows(value) === shows(t.multi ? t.source : words(t.source)) ? null : { value, origHash: E.hash(t.source) } }), 'text', t);
       }
     }
     refresh();
@@ -996,6 +1050,9 @@
     });
     root.addEventListener('click', (e) => {
       const b = e.target.closest('button');
+      // B and I on words selected while typing mark those words, and typing goes on
+      if (b && typingIn && (b.dataset.bold !== undefined || b.dataset.italic !== undefined)
+          && mark(b.dataset.bold !== undefined ? 2 : 1)) return;
       if (b && typingIn) endText(true);   // the text first, as one step, then whatever the button does
       if (b && b.dataset.do) act(b.dataset.do);
       else if (b && b.dataset.crumb) select(chain[+b.dataset.crumb]);
@@ -1324,10 +1381,14 @@
     if (typingIn) {
       if (e.isComposing) e.stopImmediatePropagation();
       else if (key === 'Escape') { stop(e); endText(false); }
-      else if (key === 'Enter' && (mod || !typingIn.multi)) { stop(e); endText(true); }
+      // Enter keeps the text; Shift+Enter is the browser's, a line break (readText reads it as \n)
+      else if (key === 'Enter' && (mod || (!typingIn.multi && !e.shiftKey))) { stop(e); endText(true); }
       else if (mod && key === 's') { stop(e); endText(true); save(); }
       else if (mod && key === 'a' && !e.shiftKey) { stop(e); selectWords(); }
-      else e.stopImmediatePropagation();
+      else if (mod && (key === 'i' || key === 'b') && !e.shiftKey && !e.altKey) {
+        stop(e);
+        if (!mark(key === 'i' ? 1 : 2)) tell(`select words to make them ${key === 'i' ? 'italic' : 'bold'}`);
+      } else e.stopImmediatePropagation();
       return;
     }
     if (mod && key === 's') {
