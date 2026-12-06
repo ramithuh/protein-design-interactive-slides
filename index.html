@@ -5,10 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live slides</title>
 <!-- the site's front door: straight to the example talk (list other talks here as they are added) -->
-<meta http-equiv="refresh" content="0; url=talks/example/">
-<style>body { font: 18px/1.5 Lato, "Helvetica Neue", Arial, sans-serif; margin: 3em; color: #1d2129; background: #fbfaf8; }</style>
+<script>location.replace('talks/example/' + location.search + location.hash);</script>
+<noscript><meta http-equiv="refresh" content="0; url=talks/example/"></noscript>
+<style>
+  html, body { margin: 0; height: 100%; background: #fbfaf8; color: #6d6e71;
+    font: 16px/1.5 Lato, "Helvetica Neue", Arial, sans-serif; }
+  @media (prefers-color-scheme: dark) { html, body { background: #0f1218; color: #9aa0a6; } }
+  noscript { display: grid; place-items: center; height: 100%; }
+  a { color: inherit; text-decoration: none; border-bottom: 1px solid currentColor; padding-bottom: 2px; }
+</style>
 </head>
 <body>
-<p><a href="talks/example/">Live slides: the example talk</a></p>
+<noscript><a href="talks/example/">Live slides: the example talk</a></noscript>
 </body>
 </html>

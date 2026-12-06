@@ -43,6 +43,20 @@
 html, body { margin: 0; height: 100%; background: var(--bg); }
 .reveal-viewport { background: var(--bg); color: var(--fg); }
 .reveal { --r-link-color: var(--accent); }
+/* Subtle loading indicator while vendor scripts and slide data download before Reveal marks .reveal.ready. */
+.reveal:not(.ready)::after {
+  content: "";
+  position: fixed;
+  left: 50%; top: 50%;
+  width: 24px; height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--fg) 14%, transparent);
+  border-top-color: var(--accent);
+  animation: deck-spin .75s linear infinite;
+  pointer-events: none;
+}
+@keyframes deck-spin { to { transform: rotate(360deg); } }
 .reveal .progress { color: var(--accent); }
 .reveal .controls { color: var(--muted); }
 
