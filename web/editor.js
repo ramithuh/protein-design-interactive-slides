@@ -3,7 +3,8 @@
 // deck.js loads it on first use, so presenting never pays for it.
 //
 //   click        select the smallest thing under the pointer; Alt+click on the selection: the next one down
-//                (stacked elements, then the larger boxes around them, round again); Esc: none
+//                (stacked elements, then the larger boxes around them, round again); Ctrl/⌘+click (or
+//                Shift+click): add/remove elements to move, nudge or format them together; Esc: none
 //   drag         move; edges and centres snap to the margins (4.2% / 95.8% across, 5% / 87% down), the
 //                frame's centre and the neighbours' edges. Alt: no snapping. Shift: one axis only
 //   handles      resize, keeping the opposite edge where it is: an image keeps its shape (Shift frees it),
@@ -81,8 +82,9 @@
 
   let active = false, paused = false, waiting = false;
   let host = null, ui = null;    // the shadow host, and the parts of the UI inside it
-  let picked = null;             // the selection: { el, slide, sel, space: 'u' | 'svg', kind: 'text' | 'img' | 'svg' | 'box' }
-  let wanted = null;             // a selection to restore once its slide is built ({ slide, sel })
+  let picked = null;             // the primary (last) selection: { el, slide, sel, space: 'u' | 'svg', kind }
+  let picks = [];                // all selected items (1 for single select, >1 for Ctrl/⌘/Shift multi-select)
+  let wanted = null;             // a selection to restore once its slide is built ({ slide, sel, sels })
   let hovered = null, point = null, chain = [];
   let drag = null;               // the gesture under way
   let undos = [], redos = [];
@@ -264,26 +266,66 @@
     return entry && Object.keys(entry.els).find((sel) => { try { return E.query(c.frame, sel).includes(el); } catch (err) { return false; } });
   }
 
-  function select(el) {
-    if (typingIn && el !== typingIn.el) endText(true);
-    if (!el || !picked || el !== picked.el) closePop();
-    const c = here();
-    picked = el && c ? { el, slide: c.name, sel: recorded(el, c) || selectorFor(el, c.frame),
-                         space: inSvg(el) ? 'svg' : 'u', kind: kindOf(el) } : null;
-    store(PICKED, picked ? JSON.stringify({ slide: picked.slide, sel: picked.sel }) : null);
-    // the selection follows the pointer and is measured at once, so it must not ease into place
-    ui.live.textContent = picked ? `${E.selector(picked.slide, picked.sel)} { transition: none !important; }` : '';
+  const multi = () => picks.length > 1;
+  const isPicked = (el) => picks.some((s) => s.el === el);
+  const topPicks = () => picks.filter((s) => s.el.isConnected && !picks.some((o) => o !== s && o.el.contains(s.el)));
+  const selKey = (list = picks) => list.map((s) => s.sel).sort().join('\0');
+  function unionRect(items) {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const s of items) {
+      if (!s || !s.el || !s.el.isConnected) continue;
+      const q = rectOf(s.el);
+      if (q.left < l) l = q.left; if (q.top < t) t = q.top;
+      if (q.right > r) r = q.right; if (q.bottom > b) b = q.bottom;
+    }
+    return l < Infinity ? { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t } : null;
+  }
+  function makeItem(el, c) {
+    return { el, slide: c.name, sel: recorded(el, c) || selectorFor(el, c.frame),
+             space: inSvg(el) ? 'svg' : 'u', kind: kindOf(el) };
+  }
+  function applyPicks(list) {
+    picks = list;
+    picked = list.length ? list[list.length - 1] : null;
+    store(PICKED, picked ? JSON.stringify({ slide: picked.slide, sel: picked.sel, sels: list.map((s) => s.sel) }) : null);
+    // every selected element follows the pointer and is measured at once, so none may ease into place
+    ui.live.textContent = list.map((s) => `${E.selector(s.slide, s.sel)} { transition: none !important; }`).join('\n');
     refresh();   // first: the format bar shows with a selection, and the toolbar docks clear of both
     dock();
+  }
+  function select(el) {
+    if (typingIn && el !== typingIn.el) endText(true);
+    if (!el || !picked || el !== picked.el || multi()) closePop();
+    const c = here();
+    applyPicks(el && c ? [makeItem(el, c)] : []);
+  }
+  function togglePick(el) {
+    if (typingIn) endText(true);
+    closePop();
+    const c = here();
+    if (!el || !c) return;
+    const cur = picks.filter((s) => s.slide === c.name && s.el.isConnected);
+    const idx = cur.findIndex((s) => s.el === el);
+    if (idx >= 0) cur.splice(idx, 1);
+    else cur.push(makeItem(el, c));
+    applyPicks(cur);
+  }
+  function selectMany(els) {
+    if (typingIn) endText(true);
+    closePop();
+    const c = here();
+    const seen = new Set(), list = [];
+    if (c) for (const el of els) if (el && !seen.has(el)) { seen.add(el); list.push(makeItem(el, c)); }
+    applyPicks(list);
   }
 
   // ---- edits ---------------------------------------------------------------------------------------------
 
-  // Start a gesture (drag, resize, nudge or a typed value) on the selection: what to undo to, the record as it
-  // applies on screen, the block the scope writes into, and how the element moves.
+  // Start a gesture (resize on one selection, or move/nudge/align on 1..N selections): what to undo to,
+  // the record(s) as they apply on screen, the block the scope writes into, and how each element moves.
   function begin(d) {
     const c = here(), s = picked, raw = E.get(c.name, s.sel) || {};
-    Object.assign(d, { slide: c.name, sel: s.sel, at: at(), before: E.get(), rec: view(raw) });
+    Object.assign(d, { slide: c.name, sel: s.sel, sels: [s.sel], at: at(), before: E.get(), rec: view(raw) });
     d.meta = meta(s, raw);
     d.k = probe(c.name, s, d.rec, d.at);
     if (!d.k) {
@@ -292,7 +334,32 @@
       return false;
     }
     d.r = rectOf(s.el);
-    d.lines = guides(s.el, c.frame);
+    d.lines = guides([s.el], c.frame);
+    return true;
+  }
+  function beginGroup(d) {
+    const c = here(), block = at(), activePicks = topPicks();
+    if (!activePicks.length) return false;
+    const before = E.get(), items = [];
+    let blockedByScope = false;
+    for (const s of activePicks) {
+      const raw = E.get(c.name, s.sel) || {}, rec = view(raw), m = meta(s, raw);
+      const k = probe(c.name, s, rec, block);
+      if (!k) { if (Object.keys(raw).some((key) => key[0] === '@')) blockedByScope = true; continue; }
+      items.push({ s, sel: s.sel, rec, meta: m, k, r: rectOf(s.el) });
+    }
+    if (!items.length) {
+      tell(blockedByScope ? 'an edit in another scope holds it here: switch the scope'
+        : "this can't be moved; select the box around it");
+      return false;
+    }
+    Object.assign(d, {
+      slide: c.name, at: block, before, items,
+      sel: items.length === 1 ? items[0].sel : null,
+      sels: picks.map((s) => s.sel),
+      r: unionRect(items.map((it) => it.s)),
+      lines: guides(picks.map((s) => s.el), c.frame),
+    });
     return true;
   }
 
@@ -319,13 +386,16 @@
     return Math.abs(k.x) > 0.01 && Math.abs(k.y) > 0.01 ? k : null;
   }
 
-  // Where to snap: the design grid, and the edges and centres of the element's siblings and of the frame's
-  // top-level parts (full-frame layers excepted: their edges are the frame's).
-  function guides(el, frame) {
+  // Where to snap: the design grid, and the edges and centres of the selected elements' siblings and of the
+  // frame's top-level parts (full-frame layers and any selected elements / their ancestors or descendants excepted).
+  function guides(els, frame) {
+    const list = Array.isArray(els) ? els : [els];
     const f = rectOf(frame);
     const x = GRID.x.map((p) => f.left + f.width * p / 100), y = GRID.y.map((p) => f.top + f.height * p / 100);
-    for (const n of new Set([...el.parentElement.children, ...frame.children])) {
-      if (n === el || n.contains(el) || el.contains(n) || !visible(n, frame)) continue;
+    const pool = new Set([...frame.children]);
+    for (const el of list) if (el.parentElement) for (const ch of el.parentElement.children) pool.add(ch);
+    for (const n of pool) {
+      if (list.some((el) => n === el || n.contains(el) || el.contains(n)) || !visible(n, frame)) continue;
       const r = rectOf(n);
       if (r.width >= f.width * 0.98 && r.height >= f.height * 0.98) continue;
       x.push(r.left, r.left + r.width / 2, r.right);
@@ -353,7 +423,9 @@
       if (gx) { mx += gx.by; shown.push(['v', gx.at]); }
       if (gy) { my += gy.by; shown.push(['h', gy.at]); }
     }
-    E.set(d.slide, d.sel, { ...d.meta, dx: clean((d.rec.dx || 0) + mx / d.k.x), dy: clean((d.rec.dy || 0) + my / d.k.y) }, d.at);
+    for (const it of d.items) {
+      E.set(d.slide, it.sel, { ...it.meta, dx: clean((it.rec.dx || 0) + mx / it.k.x), dy: clean((it.rec.dy || 0) + my / it.k.y) }, d.at);
+    }
     showGuides(shown);
   }
 
@@ -414,27 +486,37 @@
 
   function nudge([sx, sy], amount) {
     const d = {};
-    if (!begin(d)) return;
+    if (!beginGroup(d)) return;
     const by = amount * grid().u;   // u on screen, in px
-    E.set(d.slide, d.sel, { ...d.meta, dx: clean((d.rec.dx || 0) + sx * by / d.k.x), dy: clean((d.rec.dy || 0) + sy * by / d.k.y) }, d.at);
+    for (const it of d.items) {
+      E.set(d.slide, it.sel, { ...it.meta, dx: clean((it.rec.dx || 0) + sx * by / it.k.x), dy: clean((it.rec.dy || 0) + sy * by / it.k.y) }, d.at);
+    }
     remember(d.before, 'nudge');
     changed();
   }
 
-  // A value typed into the toolbar, in u from the frame's top-left: x and y move the selection there; w and h
-  // size it as dragging its right or bottom edge would (an image keeps its shape, an SVG part scales).
+  // A value typed into the toolbar, in u from the frame's top-left: x and y move the selection (or group)
+  // there; w and h size a single selection as dragging its right or bottom edge would.
   function typed(key, value) {
-    const d = {};
-    if (!picked || !Number.isFinite(value) || !begin(d)) { refresh(); return; }
-    const { f, u } = grid(), r = d.r;
-    if (key === 'x') E.set(d.slide, d.sel, { ...d.meta, dx: clean((d.rec.dx || 0) + (f.left + value * u - r.left) / d.k.x) }, d.at);
-    else if (key === 'y') E.set(d.slide, d.sel, { ...d.meta, dy: clean((d.rec.dy || 0) + (f.top + value * u - r.top) / d.k.y) }, d.at);
-    else {
-      const px = Math.max(MIN, value * u), ratio = r.width / r.height;
-      sizeTo(d, key === 'w' ? 'e' : 's', picked.kind === 'svg' ? { s: px / (key === 'w' ? r.width : r.height) }
-        : picked.kind === 'img' ? { w: key === 'w' ? px : px * ratio, auto: true }
-        : { [key]: px });
+    if (!picked || !Number.isFinite(value)) { refresh(); return; }
+    if (key === 'x' || key === 'y') {
+      const d = {};
+      if (!beginGroup(d)) { refresh(); return; }
+      const { f, u } = grid(), r = d.r;
+      const delta = key === 'x' ? f.left + value * u - r.left : f.top + value * u - r.top;
+      const dKey = `d${key}`;
+      for (const it of d.items) E.set(d.slide, it.sel, { ...it.meta, [dKey]: clean((it.rec[dKey] || 0) + delta / it.k[key]) }, d.at);
+      remember(d.before, 'type');
+      changed();
+      return;
     }
+    const d = {};
+    if (multi() || !begin(d)) { refresh(); return; }
+    const { u } = grid(), r = d.r;
+    const px = Math.max(MIN, value * u), ratio = r.width / r.height;
+    sizeTo(d, key === 'w' ? 'e' : 's', picked.kind === 'svg' ? { s: px / (key === 'w' ? r.width : r.height) }
+      : picked.kind === 'img' ? { w: key === 'w' ? px : px * ratio, auto: true }
+      : { [key]: px });
     remember(d.before, 'type');
     changed();
   }
@@ -450,9 +532,11 @@
   // Line the selection's box up with the grid, measured as it is now, by its dx or dy: one undo step.
   function boxAlign(where) {
     const d = {};
-    if (!begin(d)) return;
-    const axis = BOX[where][0], key = `d${axis}`;
-    E.set(d.slide, d.sel, { ...d.meta, [key]: clean((d.rec[key] || 0) + offBy(where, d.r, grid().f) / d.k[axis]) }, d.at);
+    if (!beginGroup(d)) return;
+    const axis = BOX[where][0], key = `d${axis}`, shift = offBy(where, d.r, grid().f);
+    for (const it of d.items) {
+      E.set(d.slide, it.sel, { ...it.meta, [key]: clean((it.rec[key] || 0) + shift / it.k[axis]) }, d.at);
+    }
     remember(d.before, 'align');
     changed();
   }
@@ -466,14 +550,19 @@
     }
   }
   // A format key (align, font, color, hidden, z, opacity, bg) set where the scope says, or taken off (null):
-  // one undo step. When an edit in another scope still decides what shows here, say so.
+  // one undo step across all selected elements.
   function put(key, value) {
-    const c = here(), s = picked, raw = E.get(c.name, s.sel) || {}, block = at();
+    const c = here(), targets = picks.slice(), block = at();
+    if (!targets.length) return;
     change(() => {
-      E.set(c.name, s.sel, { ...meta(s, raw), [key]: pruned(key, value, raw, block) }, block);
-      if (!block) clearNarrow(c, s.sel, key);
+      for (const s of targets) {
+        const raw = E.get(c.name, s.sel) || {};
+        E.set(c.name, s.sel, { ...meta(s, raw), [key]: pruned(key, value, raw, block) }, block);
+        if (!block) clearNarrow(c, s.sel, key);
+      }
     }, key);
-    if (plain(key, view(E.get(c.name, s.sel) || {})[key]) !== plain(key, value)) {
+    const s = picked;
+    if (s && plain(key, view(E.get(c.name, s.sel) || {})[key]) !== plain(key, value)) {
       tell(value === null && block ? 'All still sets this here'
         : `overridden in Step ${c.step}`);
     }
@@ -516,16 +605,19 @@
     else if (d.tint) put('bg', `${tok || 'accent'}/${d.tint}`);
   }
 
-  // The opacity slider: the selection follows it live, and letting go makes it one undo step.
+  // The opacity slider: all selected elements follow it live, and letting go makes it one undo step.
   function fade(value, done) {
-    const c = here(), s = picked;
-    if (!s) return;
+    const c = here(), targets = picks.slice();
+    if (!targets.length) return;
     if (!fading) fading = E.get();
-    const raw = E.get(c.name, s.sel) || {}, block = at();
-    E.set(c.name, s.sel, { ...meta(s, raw), opacity: pruned('opacity', value, raw, block) }, block);
-    if (!block) clearNarrow(c, s.sel, 'opacity');
+    const block = at();
+    for (const s of targets) {
+      const raw = E.get(c.name, s.sel) || {};
+      E.set(c.name, s.sel, { ...meta(s, raw), opacity: pruned('opacity', value, raw, block) }, block);
+      if (!block) clearNarrow(c, s.sel, 'opacity');
+    }
     if (done) { const before = fading; fading = null; remember(before, 'opacity'); changed(); }
-    else syncPop(view(E.get(c.name, s.sel) || {}));
+    else syncPop(view(E.get(c.name, picked.sel) || {}));
   }
 
   // The popovers under Opacity and Fill: one open at a time, beside the chip that opened it.
@@ -720,16 +812,18 @@
   }
 
   // the selection's text edit, if the slide's words have changed under it (web/edits.js conflicts())
-  const clashOf = () => picked && E.conflicts().find((k) => k.slide === picked.slide && k.sel === picked.sel);
+  const clashOf = () => !multi() && picked && E.conflicts().find((k) => k.slide === picked.slide && k.sel === picked.sel);
 
   // ---- undo ----------------------------------------------------------------------------------------------
 
   // Each step keeps the whole edits before and after (they are small), so undo is putting one back.
   function remember(before, kind, where = picked) {
-    const after = E.get(), last = undos[undos.length - 1], now = performance.now(), sel = where && where.sel;
+    const after = E.get(), last = undos[undos.length - 1], now = performance.now();
+    const sels = where && where !== picked ? (where.sel ? [where.sel] : []) : picks.map((s) => s.sel);
+    const key = sels.slice().sort().join('\0');
     if (same(before, after)) return;
-    if (kind === 'nudge' && last && last.kind === 'nudge' && last.sel === sel && now - last.at < MERGE) Object.assign(last, { after, at: now });
-    else undos.push({ before, after, kind, sel, slide: where ? where.slide : here().name, at: now });
+    if (kind === 'nudge' && last && last.kind === 'nudge' && last.key === key && now - last.at < MERGE) Object.assign(last, { after, at: now });
+    else undos.push({ before, after, kind, key, sels, slide: where ? where.slide : here().name, at: now });
     if (undos.length > 300) undos.shift();
     redos = [];
   }
@@ -738,7 +832,10 @@
   function restore(edits, a) {
     E.apply({ ...edits, rev: E.get().rev });   // the rev is the file's, whatever it was when this was kept
     const c = here();
-    if (a.sel && a.slide === c.name) { const el = E.query(c.frame, a.sel)[0]; if (el) select(el); }
+    if (a.sels && a.sels.length && a.slide === c.name) {
+      const els = a.sels.map((sel) => E.query(c.frame, sel)[0]).filter(Boolean);
+      if (els.length) selectMany(els);
+    }
     changed();
   }
   // a change made outside a gesture (reset, the format bar, typed text), as one undo step
@@ -864,9 +961,13 @@
   const STYLE = `
     :host { all: initial; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; }
     * { box-sizing: border-box; }
-    .hover, .box, .coords, .guides b, .ghosts b { position: fixed; left: 0; top: 0; pointer-events: none; display: none; }
+    .hover, .box, .coords, .guides b, .ghosts b, .selected b { position: fixed; left: 0; top: 0; pointer-events: none; display: none; }
     .hover { outline: 1px dashed #2f80ff; outline-offset: 1px; }
+    .selected b { outline: 1px solid rgba(47, 128, 255, .85); background: rgba(47, 128, 255, .07); }
+    .selected.scoped b { outline-color: rgba(242, 163, 58, .9); background: rgba(242, 163, 58, .08); }
     .box { outline: 1.5px solid #2f80ff; box-shadow: 0 0 0 3px rgba(47, 128, 255, .18); }
+    .box.multi { outline-style: dashed; box-shadow: 0 0 0 3px rgba(47, 128, 255, .12); }
+    .box.multi i { display: none; }
     .box i { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 2px;
       background: #fff; border: 1.5px solid #2f80ff; pointer-events: auto; }
     .box i[data-h=nw] { left: 0; top: 0; cursor: nwse-resize; }     .box i[data-h=n] { left: 50%; top: 0; cursor: ns-resize; }
@@ -975,7 +1076,7 @@
     const root = host.attachShadow({ mode: 'open' });
     const button = (act, text, title) => `<button data-do="${act}" title="${esc(title)}">${text}</button>`;
     root.innerHTML = `<style>${STYLE}</style>
-      <div class="ghosts"></div><div class="hover"></div><div class="guides"></div>
+      <div class="ghosts"></div><div class="selected"></div><div class="hover"></div><div class="guides"></div>
       <div class="box">${HANDLES.map((h) => `<i data-h="${h}"></i>`).join('')}</div>
       <div class="coords"></div>
       <div class="dock"><div class="bar">
@@ -1015,7 +1116,7 @@
       <div class="pop" hidden></div>
       <i class="ruler"></i>`;
     const $ = (s) => root.querySelector(s);
-    ui = { root, dock: $('.dock'), hover: $('.hover'), box: $('.box'), coords: $('.coords'), guides: $('.guides'),
+    ui = { root, dock: $('.dock'), hover: $('.hover'), box: $('.box'), selected: $('.selected'), coords: $('.coords'), guides: $('.guides'),
            ghosts: $('.ghosts'), name: $('.name'), step: $('.step'), crumbs: $('.crumbs'), status: $('.status'),
            clash: $('.clash'), sub: $('.sub'), size: $('.size'), ruler: $('.ruler'), pop: $('.pop'),
            text: [...root.querySelectorAll('.sub .text')], boxes: [...root.querySelectorAll('[data-box]')],
@@ -1092,12 +1193,16 @@
     });
 
     Deck.on('enter', (s) => { if (active && s.index === Reveal.getIndices().h) refresh(); });
-    // the slide was rebuilt (it had gone out of range): find the selection again in the new one
+    // the slide was rebuilt (it had gone out of range): find every selected element again in the new one
     Deck.on('mount', (s) => {
       if (typingIn && !typingIn.el.isConnected) endText(false);
       if (!active || !picked || s.name !== picked.slide) return;
-      const el = E.query(s.frame, picked.sel)[0];
-      if (el) picked.el = el; else select(null);
+      const kept = [];
+      for (const item of picks) {
+        const el = E.query(s.frame, item.sel)[0];
+        if (el) { item.el = el; kept.push(item); }
+      }
+      if (kept.length) applyPicks(kept); else select(null);
     });
     Reveal.on('slidechanged', () => { if (active) { wanted = null; hovered = null; scope = 'all'; select(null); } });
     Reveal.on('overviewshown', () => pause(true));
@@ -1111,7 +1216,7 @@
     else if (name === 'step-on') Reveal.nextFragment();
     else if (name === 'undo') undo();
     else if (name === 'redo') redo();
-    else if (name === 'reset' && picked) change(() => E.reset(c.name, picked.sel), 'reset');
+    else if (name === 'reset' && picks.length) change(() => { for (const s of picks) E.reset(c.name, s.sel); }, 'reset');
     else if (name === 'reset-slide') change(() => E.reset(c.name), 'reset');
     // a text conflict: the edit made on the slide's new words, or the slide's words
     else if (name === 'keep' && clash && clash.hash) {
@@ -1134,7 +1239,7 @@
     ui.do['step-on'].disabled = c.step >= c.steps;
     ui.do.undo.disabled = !undos.length;
     ui.do.redo.disabled = !redos.length;
-    ui.do.reset.disabled = !picked || !E.get(c.name, picked.sel);
+    ui.do.reset.disabled = !picks.length || !picks.some((s) => E.get(c.name, s.sel));
     ui.do['reset-slide'].disabled = !E.get(c.name);
     // what to outline on this slide: what an edit hides, and text edits the slide's words have overtaken
     const entry = E.get(c.name);
@@ -1162,6 +1267,7 @@
     const raw = E.get(c.name, picked.sel) || {}, rec = view(raw), svg = picked.space === 'svg';
     ui.sub.classList.toggle('scoped', !!at());
     ui.box.classList.toggle('scoped', !!at());
+    ui.selected.classList.toggle('scoped', !!at());
     for (const b of ui.scopes) b.classList.toggle('on', b.dataset.scope === scope);
     ui.scopes[1].hidden = c.steps < 2;
     ui.scopes[1].textContent = `Step ${c.step}`;
@@ -1205,7 +1311,12 @@
   // The selection and the ancestors it could be swapped for, nearest last, and what kind of thing it is.
   function crumbs(c) {
     chain = [];
-    if (!picked) { ui.crumbs.innerHTML = '<span class="hint">click something on the slide</span>'; ui.crumbs.title = ''; return; }
+    if (!picked) { ui.crumbs.innerHTML = '<span class="hint">click to select · Ctrl/⌘+click for multi</span>'; ui.crumbs.title = ''; return; }
+    if (multi()) {
+      ui.crumbs.innerHTML = `<span class="pill">${picks.length} selected</span><span class="hint" style="margin-left:6px">Ctrl/⌘+click · drag/arrows</span>`;
+      ui.crumbs.title = picks.map((s) => s.sel).join('\n');
+      return;
+    }
     for (let n = picked.el; n && n !== c.frame; n = n.parentElement) if (movable(n, c.frame) === n) chain.unshift(n);
     const from = Math.max(0, chain.length - 4);
     const label = (n) => (n.id ? `#${n.id}` : [n.localName, ...E.fingerprint(n).cls.split(' ').filter(Boolean).slice(0, 1)].join('.'));
@@ -1250,11 +1361,16 @@
 
   // Every frame: the outlines, handles and coordinates follow the elements, whatever moves them.
   function paint() {
-    const r = picked && picked.el.isConnected ? rectOf(picked.el) : null;
+    const isMulti = multi();
+    const r = isMulti ? unionRect(picks) : (picked && picked.el.isConnected ? rectOf(picked.el) : null);
     place(ui.box, r);
-    ui.box.classList.toggle('text', !!picked && picked.kind === 'text');
+    ui.box.classList.toggle('multi', isMulti);
+    ui.box.classList.toggle('text', !isMulti && !!picked && picked.kind === 'text');
     ui.box.classList.toggle('typing', !!typingIn);
-    place(ui.hover, hovered && hovered.isConnected && (!picked || hovered !== picked.el) ? rectOf(hovered) : null);
+    const items = isMulti ? picks.filter((s) => s.el.isConnected) : [];
+    while (ui.selected.childElementCount < items.length) ui.selected.append(document.createElement('b'));
+    [...ui.selected.children].forEach((b, i) => place(b, items[i] ? rectOf(items[i].el) : null));
+    place(ui.hover, hovered && hovered.isConnected && !isPicked(hovered) ? rectOf(hovered) : null);
     const c = here(), ghosts = marked(c);
     while (ui.ghosts.childElementCount < ghosts.length) ui.ghosts.append(document.createElement('b'));
     [...ui.ghosts.children].forEach((b, i) => {
@@ -1265,7 +1381,9 @@
     const v = r && { x: (r.left - f.left) / u, y: (r.top - f.top) / u, w: r.width / u, h: r.height / u };
     if (v && !typingIn) {
       ui.coords.textContent = drag && drag.type === 'resize' && !drag.pending
-        ? `${v.w.toFixed(1)} × ${v.h.toFixed(1)} u` : `${v.x.toFixed(1)}, ${v.y.toFixed(1)} u`;
+        ? `${v.w.toFixed(1)} × ${v.h.toFixed(1)} u`
+        : isMulti ? `${items.length} items · ${v.x.toFixed(1)}, ${v.y.toFixed(1)} u`
+        : `${v.x.toFixed(1)}, ${v.y.toFixed(1)} u`;
       const below = r.bottom + 30 < innerHeight;
       Object.assign(ui.coords.style, { display: 'block', left: `${Math.max(4, r.left)}px`, top: `${below ? r.bottom + 8 : r.top - 26}px` });
     } else ui.coords.style.display = 'none';
@@ -1273,7 +1391,7 @@
     if (r) for (const b of ui.boxes) b.classList.toggle('on', Math.abs(offBy(b.dataset.box, r, f)) < 0.05 * u);
     for (const input of ui.nums) {
       if (!input.dataset.k) continue;
-      input.disabled = !v;
+      input.disabled = !v || (isMulti && (input.dataset.k === 'w' || input.dataset.k === 'h'));
       const text = v ? v[input.dataset.k].toFixed(1) : '';
       if (input !== ui.root.activeElement && input.value !== text) input.value = text;
     }
@@ -1301,7 +1419,8 @@
   }
   function dock() {
     if (!picked || dockFree) return;
-    const r = rectOf(picked.el);
+    const r = multi() ? unionRect(picks) : rectOf(picked.el);
+    if (!r) return;
     const covered = () => { const b = ui.dock.getBoundingClientRect(); return r.top < b.bottom + 8 && r.bottom > b.top - 8 && r.left < b.right && r.right > b.left; };
     if (!covered()) return;
     ui.dock.classList.toggle('low');
@@ -1327,9 +1446,17 @@
     if (ui.root.activeElement) ui.root.activeElement.blur();
     if (e.button !== 0 && e.button !== 2) return;
     const x = e.clientX, y = e.clientY;
-    // A press on the selection may drag it (with Alt, unsnapped). Let go without moving and it picks what is
-    // under the pointer instead: with Alt, the next thing down from the selection.
-    if (picked && e.button === 0 && inside(rectOf(picked.el), x, y)) {
+    // Ctrl/⌘+click (or Shift+click): add or remove the element under the pointer from the multi-selection.
+    if ((e.metaKey || e.ctrlKey || e.shiftKey) && e.button === 0) {
+      const hit = pick(x, y, e.altKey);
+      if (hit) togglePick(hit);
+      return;
+    }
+    // A press on the selection (or inside a multi-selection's group box) may drag it (with Alt, unsnapped).
+    // Let go without moving and it picks what is under the pointer instead: with Alt, the next thing down.
+    const ur = multi() ? unionRect(picks) : null;
+    const hitSel = picks.length && (picks.some((s) => s.el.isConnected && inside(rectOf(s.el), x, y)) || (ur && inside(ur, x, y)));
+    if (hitSel && e.button === 0) {
       drag = { type: 'move', x, y, pending: true, repick: true, next: e.altKey };
       return;
     }
@@ -1338,7 +1465,7 @@
   }
   // a resize handle (in the shadow root; the window's listeners leave presses there alone)
   function grab(e, handle) {
-    if (!active || paused || !picked || typingIn || e.button !== 0) return;
+    if (!active || paused || !picked || multi() || typingIn || e.button !== 0) return;
     stop(e);
     e.target.setPointerCapture(e.pointerId);
     drag = { type: 'resize', handle, x: e.clientX, y: e.clientY };
@@ -1352,7 +1479,7 @@
     if (d.pending) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < CLICK) return;
       d.pending = false;
-      if (!begin(d)) { drag = null; return; }
+      if (!(d.type === 'move' ? beginGroup(d) : begin(d))) { drag = null; return; }
     }
     if (d.type === 'move') move(d, e); else resize(d, e);
   }
@@ -1367,12 +1494,12 @@
     dock();
     changed();
   }
-  // a double-click on the selection's words: type into them
+  // a double-click on a single selection's words: type into them
   function onDbl(e) {
     if (inText(e)) { e.stopImmediatePropagation(); return; }   // a word, which the browser selects
     if (!engaged(e)) return;
     stop(e);
-    if (picked && e.button === 0 && inside(rectOf(picked.el), e.clientX, e.clientY)) startText(picked.el, e.clientX, e.clientY);
+    if (!multi() && picked && e.button === 0 && inside(rectOf(picked.el), e.clientX, e.clientY)) startText(picked.el, e.clientX, e.clientY);
   }
   function onKey(e) {
     const mod = e.metaKey || e.ctrlKey, key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -1416,12 +1543,14 @@
     const c = here();
     if (paused || !c) return;
     if (wanted && wanted.slide === c.name) {
-      const el = E.query(c.frame, wanted.sel)[0];
-      if (el) { wanted = null; select(el); }
+      const sels = Array.isArray(wanted.sels) && wanted.sels.length ? wanted.sels : (wanted.sel ? [wanted.sel] : []);
+      const els = sels.map((sel) => E.query(c.frame, sel)[0]).filter(Boolean);
+      if (els.length) { wanted = null; selectMany(els); }
     }
     if (point && !drag) {
       hovered = point.over ? pick(point.x, point.y) : null;
-      const onIt = point.over && picked && !typingIn && inside(rectOf(picked.el), point.x, point.y);
+      const ur = multi() ? unionRect(picks) : null;
+      const onIt = point.over && picked && !typingIn && (picks.some((s) => s.el.isConnected && inside(rectOf(s.el), point.x, point.y)) || (ur && inside(ur, point.x, point.y)));
       document.documentElement.classList.toggle('deck-edit-move', !!onIt);
       point = null;
     }
