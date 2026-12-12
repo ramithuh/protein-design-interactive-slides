@@ -14,26 +14,29 @@ Deck.slide('manim-graph', {
   mount(frame, { esc }) {
     frame.innerHTML = `
       <div class="deck-stage"></div>
-      <h2 class="deck-heading reveal-in in">${esc('Graphs and equations')}</h2>
-      <p class="deck-caption reveal-in" data-from="4">${esc('Transform turns the coarse rectangles into the fine ones; going back a step rebuilds them.')}</p>`;
+      <h2 class="deck-heading reveal-in in">${esc('Graphs and equations')}</h2>`;
 
     const stage = Deck.manim(frame.querySelector('.deck-stage'), {
       build: ({ M, P }) => {
         const axes = new M.Axes({
           xRange: [0, 6, 1], yRange: [0, 4, 1], xLength: 8, yLength: 5, color: P.muted,
-        }).moveTo([-2.4, -0.7, 0]);
+        }).moveTo([-2.2, -0.35, 0]);
         const graph = axes.plot(f, { color: P.accent, strokeWidth: 5 });
         const rects = (dx) => axes.getRiemannRectangles(graph, {
           xRange: [1, 5], dx, color: P.series[1], fillOpacity: 0.35, strokeWidth: 1.5, strokeColor: P.series[1],
         });
+        // Place axis labels using axes.c2p so they track axes.moveTo() accurately
+        const xEnd = axes.c2p(6, 0);
+        const yEnd = axes.c2p(0, 4);
+        const xLabel = new M.MathTex({ latex: 'x', color: P.muted }).moveTo([xEnd[0] + 0.55, xEnd[1], 0]);
+        const yLabel = new M.MathTex({ latex: 'f(x)', color: P.muted }).moveTo([yEnd[0], yEnd[1] + 0.55, 0]);
         return {
           axes, graph,
-          labels: axes.getAxisLabels({ xLabel: new M.MathTex({ latex: 'x', color: P.muted }),
-                                       yLabel: new M.MathTex({ latex: 'f(x)', color: P.muted }) }),
+          labels: new M.VGroup(xLabel, yLabel),
           coarse: rects(0.5),
           fine: rects(0.1),
           area: axes.getArea(graph, [1, 5], { color: P.series[1], opacity: 0.45 }),
-          eq: new M.MathTex({ latex: '\\int_1^5 f(x)\\,dx', color: P.fg, fontSize: 60 }).moveTo([4.7, 1.2, 0]),
+          eq: new M.MathTex({ latex: '\\int_1^5 f(x)\\,dx', color: P.fg, fontSize: 60 }).moveTo([4.6, 0.3, 0]),
         };
       },
       steps: [

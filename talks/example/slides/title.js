@@ -1,7 +1,8 @@
-// The title slide: no section, so no footer. Clean, airy layout with a single quiet key strip at the bottom.
+// The title slide: no section, so no footer. Clean, airy layout with the GitHub link on its own line
+// and a single quiet key strip along the bottom.
 //
 // Steps:
-//   1. Title, subtitle, byline, repo link, and quiet keyboard shortcuts strip.
+//   1. Title, subtitle, byline, GitHub repo link, and keyboard shortcuts strip.
 {
 Deck.slide('title', {
   steps: 1,
@@ -28,40 +29,55 @@ Deck.slide('title', {
         ${esc(TITLE.name)}
         <span>${esc(TITLE.place)}</span>
       </div>
-      <div class="ti-foot deck-detail">
-        <span class="ti-keys">${KEYS.map(([k, what]) => (k === 'E'
-          ? `<span class="ti-key-new"><kbd>${esc(k)}</kbd>${esc(what)}<b>new</b></span>`
-          : `<span><kbd>${esc(k)}</kbd>${esc(what)}</span>`)).join('')}</span>
+      <p class="ti-repo-line">
         <a class="ti-repo" href="${esc(TITLE.repo)}">${GH_ICON}<span>${esc(TITLE.repo.replace(/^https:\/\//, ''))}</span></a>
-      </div>`;
+      </p>
+      <p class="ti-keys deck-detail">${KEYS.map(([k, what]) => (k === 'E'
+        ? `<span class="ti-key-new"><kbd>${esc(k)}</kbd>${esc(what)}<b>new</b></span>`
+        : `<span><kbd>${esc(k)}</kbd>${esc(what)}</span>`)).join('')}</p>`;
 
     css(`
-      .deck-frame .ti-title { top: 28%; }
-      .deck-frame .ti-sub { top: 43%; }
-      .deck-frame .ti-byline { top: 61%; }
-      .ti-foot {
+      .deck-frame .ti-title { top: 26%; }
+      .deck-frame .ti-sub { top: 41%; }
+      .deck-frame .ti-byline { top: 56%; }
+      .ti-repo-line {
+        position: absolute;
+        left: 8%;
+        top: 73.5%;
+        margin: 0;
+        font-size: var(--t-small);
+      }
+      .ti-repo {
+        display: inline-flex;
+        align-items: center;
+        gap: .45em;
+        color: var(--accent);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .ti-repo:hover { text-decoration: underline; }
+      .ti-gh {
+        width: 1.05em;
+        height: 1.05em;
+        flex: none;
+      }
+      .ti-keys {
         position: absolute;
         left: 8%;
         right: 5%;
         bottom: 6.5%;
+        margin: 0;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        justify-content: space-between;
-        gap: calc(1.0 * var(--u));
+        gap: .4em .85em;
         font-size: var(--t-micro);
       }
-      .ti-keys {
-        display: flex;
-        flex-wrap: nowrap;
-        align-items: center;
-        gap: .68em;
-        white-space: nowrap;
-      }
-      .ti-keys kbd { margin-right: .32em; }
+      .ti-keys kbd { margin-right: .35em; }
       .ti-key-new {
         display: inline-flex;
         align-items: center;
-        padding: .18em .52em .18em .38em;
+        padding: .18em .54em .18em .4em;
         margin: -.18em 0;
         border-radius: .45em;
         border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
@@ -74,8 +90,8 @@ Deck.slide('title', {
         color: var(--accent);
       }
       .ti-key-new b {
-        margin-left: .45em;
-        padding: .12em .4em;
+        margin-left: .48em;
+        padding: .12em .42em;
         border-radius: 999px;
         background: var(--accent);
         color: var(--bg);
@@ -85,20 +101,6 @@ Deck.slide('title', {
         text-transform: uppercase;
         line-height: 1.2;
       }
-      .ti-repo {
-        display: inline-flex;
-        align-items: center;
-        gap: .45em;
-        color: var(--muted);
-        text-decoration: none;
-        white-space: nowrap;
-      }
-      .ti-gh {
-        width: 1.15em;
-        height: 1.15em;
-        flex: none;
-      }
-      .ti-repo:hover { color: var(--accent); }
     `);
 
     return { enter: (step, animate) => Deck.show(frame, step, animate) };
