@@ -123,7 +123,7 @@
       width: '100%', height: '100%', margin: 0, center: false,
       // no arrows, except on touch screens: there the 3D slides take swipes to turn what they show
       controls: matchMedia('(pointer: coarse)').matches, progress: true, slideNumber: 'c', hash: true,
-      transition: 'fade', transitionSpeed: 'fast', backgroundTransition: 'none',
+      transition: 'none', transitionSpeed: 'fast', backgroundTransition: 'none',
       plugins: window.RevealNotes ? [window.RevealNotes] : [],
     });
     Reveal.addKeyBinding({ keyCode: 84, key: 'T', description: 'Switch dark / light theme' }, () => {
@@ -442,7 +442,7 @@
 
   // Step reveals, the deck's usual way of building a slide up a click at a time: an element with
   // data-from="k" is shown from step k on, one with data-show="1 3" on exactly those steps. Showing is adding
-  // the class `in`; .reveal-in (deck.css) fades and slides in on it, and a slide may style `.in` its own way.
+  // the class `in`; .reveal-in (deck.css) snaps into place by default, and a slide may style `.in` its own way.
   // animate=false (arriving from a later slide) skips the transitions.
   function show(frame, step, animate = true) {
     frame.classList.toggle('instant', !animate);

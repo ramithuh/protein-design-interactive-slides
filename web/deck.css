@@ -184,11 +184,10 @@ html.deck-lasing, html.deck-lasing .reveal, html.deck-lasing .deck-frame * { cur
 .deck-code { font: 500 .92em/1.3 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--fg);
   background: color-mix(in srgb, var(--fg) 7%, transparent); padding: .08em .35em; border-radius: .25em; }
 
-/* Things revealed on a step: `.reveal-in` fades and slides in when its slide or step adds `.in`; a parent
-   with `.instant` skips the transition (arriving from a later slide). --i staggers siblings. */
-.deck-frame .reveal-in { opacity: 0; transform: translateX(-0.6em);
-  transition: opacity .5s ease-out, transform .5s ease-out; transition-delay: calc(var(--i, 0) * 0.09s); }
-.deck-frame .reveal-in.in { opacity: 1; transform: none; }
+/* Things revealed on a step: `.reveal-in` appears cleanly in place when its slide or step adds `.in`
+   (no default slide-in/ease fluff; individual slides can add transitions where motion adds meaning). */
+.deck-frame .reveal-in { opacity: 0; }
+.deck-frame .reveal-in.in { opacity: 1; }
 .deck-frame .instant .reveal-in, .deck-frame .reveal-in.instant { transition: none; }
 
 /* The layout grid. Margins are 4.2% left and right; the heading sits at the top, content between ~15% and
