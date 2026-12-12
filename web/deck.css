@@ -110,25 +110,22 @@ html, body { margin: 0; height: 100%; background: var(--bg); }
   border: 1.5px solid var(--muted); transition: background .3s, border-color .3s; }
 .deck-footer .deck-dots i.done { background: var(--done); border-color: var(--done); }
 .deck-footer .deck-dots i.now { background: var(--accent); border-color: var(--accent); }
-/* An expanded section (Deck.expand) takes the whole bar while you are in it. The sections before it shrink
-   to their numbers, the ones after keep their names, and its own name and dots give way to a segment per
-   topic, spread across the space between. Each segment has a hairline above it that fills like a progress
-   bar: done ones whole, the current one as far as this slide within its topic, the rest still to come.
+/* An expanded section (Deck.expand) swaps its name and dots for a compact left-aligned row of topic
+   segments, each with a hairline progress bar hugging its label (shrinking gracefully if there are many).
    The right padding keeps the bar clear of the slide number, which is wider than the frame's own margin. */
 .deck-footer .deck-subs { display: none; }
-.deck-footer.wide { padding-right: calc((100vw - 100 * var(--u)) / 2 + 8 * var(--u)); gap: calc(1.7 * var(--u)); }
+.deck-footer.wide { padding-right: calc((100vw - 100 * var(--u)) / 2 + 8 * var(--u)); gap: calc(2.4 * var(--u)); }
 .deck-footer.wide a .deck-name { display: none; }
 .deck-footer.wide a.current ~ a .deck-name { display: inline; }
-.deck-footer.wide a.current { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; }
+.deck-footer.wide a.current { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; }
 .deck-footer.wide a.current .deck-dots { display: none; }
 /* the section's own number goes too: its segments are numbered 5.1, 5.2, ... and say it already */
 .deck-footer.wide a.current > b { display: none; }
-.deck-footer.wide a.current .deck-subs { display: flex; flex: 1 1 auto; min-width: 0; gap: calc(1.2 * var(--u)); }
-/* a notch smaller than the section numbers, as a level below them; each starts at its name's width and
-   shares out what is left, so a short name is not given a long one's room */
-.deck-footer .deck-sub { --bar: var(--done); position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden;
+.deck-footer.wide a.current .deck-subs { display: flex; flex: 0 1 auto; min-width: 0; gap: calc(1.8 * var(--u)); }
+/* a notch smaller than the section numbers; each segment hugs its label width and shrinks only when tight */
+.deck-footer .deck-sub { --bar: var(--done); position: relative; flex: 0 1 auto; min-width: 0; overflow: hidden;
   font-size: calc(1.1 * var(--u));
-  text-overflow: ellipsis; padding-top: calc(.6 * var(--u)); color: var(--muted); opacity: .5;
+  text-overflow: ellipsis; padding-top: calc(.55 * var(--u)); color: var(--muted); opacity: .5;
   transition: opacity .4s, color .4s; }
 .deck-footer .deck-sub b { margin-right: .35em; font-weight: 700; }
 .deck-footer .deck-sub::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; border-radius: 1px;
